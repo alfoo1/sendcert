@@ -9,6 +9,9 @@ export type BlogPostMeta = {
   title: string;
   description: string;
   publishDate: string; // ISO date
+  // Last meaningful edit (ISO date). Feeds the sitemap and the article's
+  // dateModified so search engines recrawl rewritten posts.
+  updatedDate?: string;
   tags?: string[];
 };
 
@@ -58,11 +61,19 @@ async function readPostFile(dir: string, filename: string): Promise<BlogPost | n
       ? data.publishDate.toISOString()
       : String(data.publishDate);
 
+  const updatedDate =
+    data.updatedDate instanceof Date
+      ? data.updatedDate.toISOString()
+      : data.updatedDate
+        ? String(data.updatedDate)
+        : undefined;
+
   return {
     slug: String(data.slug),
     title: String(data.title),
     description: String(data.description),
     publishDate,
+    updatedDate,
     tags: Array.isArray(data.tags) ? data.tags.map(String) : undefined,
     content,
     readingMinutes: estimateReadingMinutes(content),

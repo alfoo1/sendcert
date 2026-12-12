@@ -60,7 +60,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       const base = localizePath('/blog', locale);
       return posts.map((post) => ({
         url: `${siteUrl}${base}/${post.slug}`,
-        lastModified: new Date(post.publishDate),
+        lastModified: new Date(post.updatedDate ?? post.publishDate),
         changeFrequency: 'monthly' as const,
         priority: 0.6,
       }));
