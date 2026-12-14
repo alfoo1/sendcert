@@ -13,6 +13,7 @@ import {
   verifyUrlFor,
   type ServerSmtpConfig,
 } from '@/lib/mail';
+import { resolveCertificateName } from '@/lib/linkedin';
 import { isValidEmail } from '@/lib/validation';
 import { isLocale, tx, type Locale } from '@/lib/i18n';
 import { getClientIp } from '@/lib/rateLimit';
@@ -289,12 +290,11 @@ export async function POST(req: NextRequest) {
 
   // Name shown on the verification page and on LinkedIn. Prefer what the
   // sender typed; otherwise fall back to the subject without {{name}}.
-  const certificateName =
-    (emailConfig.certificateName?.trim() ||
-      courseName?.trim() ||
-      emailConfig.subject?.replace(/\{\{\s*name\s*\}\}/g, '').replace(/[—–-]\s*$/, '').trim() ||
-      'Certificate'
-    ).slice(0, 150);
+  const certificateName = resolveCertificateName({
+    certificateName: emailConfig.certificateName,
+    courseName,
+    subject: emailConfig.subject,
+  });
   const issuerName = emailConfig.issuerName?.trim().slice(0, 150) || null;
 
   // Pre-build today / expiry dates once so all rows in this batch agree.

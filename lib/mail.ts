@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { tx, type Locale } from './i18n';
+import { SAMPLE_VERIFY_ID } from './linkedin';
 
 export { isValidEmail } from './validation';
 
@@ -126,7 +127,7 @@ function footerUrl(locale: Locale): string {
   return withUtm(`${SITE_URL}${locale === 'es' ? '/es' : '/'}`, 'certificate_email', 'recipient_footer');
 }
 
-function sampleVerifyUrl(locale: Locale): string {
+export function sampleVerifyUrl(locale: Locale): string {
   return `${SITE_URL}${locale === 'es' ? '/es' : '/'}#verification`;
 }
 
@@ -142,8 +143,8 @@ const COPY = {
     es: 'Cualquier persona puede confirmar que este certificado es auténtico en su página de verificación. Agrégalo a tu perfil de LinkedIn con un clic.',
   },
   testNote: {
-    en: 'This is a test. In the real send, each recipient gets their own ID and these buttons open their verification page.',
-    es: 'Esto es una prueba. En el envío real, cada persona recibe su propio ID y estos botones abren su página de verificación.',
+    en: 'This is a test, so the ID is a sample. In the real send, each recipient gets their own ID and verification page. The LinkedIn button already opens the form recipients will see.',
+    es: 'Esto es una prueba, por eso el ID es de ejemplo. En el envío real, cada persona recibe su propio ID y su página de verificación. El botón de LinkedIn ya abre el formulario que verán los destinatarios.',
   },
   sentWith: { en: 'Sent with', es: 'Enviado con' },
   tagline: {
@@ -161,7 +162,7 @@ function renderHtml(input: MailMessage): string {
   const t = (c: { en: string; es: string }) => tx(locale, c);
   const sample = sampleVerifyUrl(locale);
   const message: MailMessage = input.previewVerification
-    ? { ...input, verifyUrl: sample, linkedInUrl: sample, verifyId: 'CERT-2026-XXXX-XXXX' }
+    ? { ...input, verifyUrl: sample, linkedInUrl: input.linkedInUrl ?? sample, verifyId: SAMPLE_VERIFY_ID }
     : input;
   const body = escapeHtml(message.body).replace(/\n/g, '<br/>');
   const isCertificate = Boolean(message.attachments?.length);

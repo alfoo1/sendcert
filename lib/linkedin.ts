@@ -14,7 +14,30 @@ export type CredentialForLinkedIn = {
   issuedDate: string; // YYYY-MM-DD
   expiryDate: string | null;
   locale?: Locale;
+  // Overrides the credential URL (test emails have no verification page yet).
+  certUrl?: string;
 };
+
+/** ID shown in test emails, where no real certificate exists yet. */
+export const SAMPLE_VERIFY_ID = 'CERT-2026-XXXX-XXXX';
+
+/**
+ * Name shown on the verification page and on LinkedIn. Prefers what the
+ * sender typed; otherwise falls back to the subject without {{name}}.
+ * Shared by the real send and the test send so both prefill the same text.
+ */
+export function resolveCertificateName(input: {
+  certificateName?: string;
+  courseName?: string;
+  subject?: string;
+}): string {
+  return (
+    input.certificateName?.trim() ||
+    input.courseName?.trim() ||
+    input.subject?.replace(/\{\{\s*name\s*\}\}/g, '').replace(/[—–-]\s*$/, '').trim() ||
+    'Certificate'
+  ).slice(0, 150);
+}
 
 export function publicVerifyUrl(verifyId: string): string {
   return `${SITE_URL}/verify/${verifyId}`;
@@ -28,7 +51,7 @@ export function linkedInAddToProfileUrl(c: CredentialForLinkedIn): string {
     name: c.certificateName,
     issueYear: year,
     issueMonth: String(Number(month)),
-    certUrl: publicVerifyUrl(c.verifyId),
+    certUrl: c.certUrl ?? publicVerifyUrl(c.verifyId),
     certId: c.verifyId,
   });
   if (c.issuerName) params.set('organizationName', c.issuerName);
@@ -38,6 +61,25 @@ export function linkedInAddToProfileUrl(c: CredentialForLinkedIn): string {
     params.set('expirationMonth', String(Number(em)));
   }
   return `https://www.linkedin.com/profile/add?${params.toString()}`;
+}
+
+/**
+ * Test emails: the same prefilled LinkedIn form the real send will open, with
+ * a sample ID, so the sender can try the button before sending to everyone.
+ */
+export function sampleLinkedInAddUrl(input: {
+  certificateName: string;
+  issuerName: string | null;
+  sampleUrl: string;
+}): string {
+  return linkedInAddToProfileUrl({
+    verifyId: SAMPLE_VERIFY_ID,
+    certificateName: input.certificateName,
+    issuerName: input.issuerName,
+    issuedDate: new Date().toISOString().slice(0, 10),
+    expiryDate: null,
+    certUrl: input.sampleUrl,
+  });
 }
 
 /** Opens the LinkedIn post composer with a short default text and the link. */

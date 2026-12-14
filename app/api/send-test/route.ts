@@ -8,8 +8,10 @@ import {
   createTransporter,
   loadSmtpConfigFromEnv,
   renderTemplate,
+  sampleVerifyUrl,
   sendMail,
 } from '@/lib/mail';
+import { resolveCertificateName, sampleLinkedInAddUrl } from '@/lib/linkedin';
 import { isValidEmail } from '@/lib/validation';
 import { isLocale, tx, type Locale } from '@/lib/i18n';
 import { getClientIp } from '@/lib/rateLimit';
@@ -59,6 +61,9 @@ type SendTestBody = {
     body: string;
     replyTo?: string;
     verification?: boolean;
+    // Shown on the verification page and prefilled on LinkedIn.
+    certificateName?: string;
+    issuerName?: string;
   };
   extraFields?: ExtraFieldPayload[];
   locale?: string;
@@ -209,6 +214,16 @@ export async function POST(req: NextRequest) {
         },
       ],
       previewVerification: emailConfig.verification !== false,
+      // The LinkedIn button works in the test too: same prefilled form as the
+      // real send, with a sample ID (there is no certificate to verify yet).
+      linkedInUrl: sampleLinkedInAddUrl({
+        certificateName: resolveCertificateName({
+          certificateName: emailConfig.certificateName,
+          subject: emailConfig.subject,
+        }),
+        issuerName: emailConfig.issuerName?.trim().slice(0, 150) || null,
+        sampleUrl: sampleVerifyUrl(locale),
+      }),
       locale,
     });
 
