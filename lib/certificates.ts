@@ -4,7 +4,7 @@ import {
 } from '@/lib/supabase';
 import { LOCALE_TAG, isLocale, type Locale } from '@/lib/i18n';
 
-export type FontFamily = 'helvetica' | 'times' | 'courier';
+export type FontFamily = 'helvetica' | 'times' | 'courier' | 'signature';
 
 export type TextOverlay = {
   x: number; // percent, center of the text

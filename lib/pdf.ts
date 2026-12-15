@@ -1,8 +1,13 @@
 import { PDFDocument, rgb, StandardFonts, type PDFFont } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
 import sharp from 'sharp';
 import { CERT_WIDTH } from '@/lib/certificateSize';
+import { loadSignatureFont } from '@/lib/signatureFont';
 
-export type PdfFontFamily = 'helvetica' | 'times' | 'courier';
+// 'signature' is a handwriting typeface embedded from a font file; the other
+// three are the PDF standard fonts, drawn in bold.
+export type PdfFontFamily = 'helvetica' | 'times' | 'courier' | 'signature';
+type StandardFamily = Exclude<PdfFontFamily, 'signature'>;
 
 // One free-floating piece of vector text overlaid on the certificate.
 // Shares the same coordinate convention as the recipient name (percent, center origin).
@@ -93,7 +98,7 @@ function toPrintable(text: string, charset: Set<number>): string {
   return out.replace(/\s+/g, ' ').trim();
 }
 
-const FONT_MAP: Record<PdfFontFamily, StandardFonts> = {
+const FONT_MAP: Record<StandardFamily, StandardFonts> = {
   helvetica: StandardFonts.HelveticaBold,
   times: StandardFonts.TimesRomanBold,
   courier: StandardFonts.CourierBold,
@@ -141,7 +146,23 @@ export async function generateCertificatePdf(
   async function getFont(family: PdfFontFamily): Promise<PDFFont> {
     const existing = fontCache[family];
     if (existing) return existing;
-    const embedded = await pdfDoc.embedFont(FONT_MAP[family]);
+    let embedded: PDFFont;
+    if (family === 'signature') {
+      try {
+        pdfDoc.registerFontkit(fontkit);
+        // Embedded whole (46 KB): pdf-lib's subsetting drops glyphs in some
+        // script fonts, and a signature with missing letters is worse than a
+        // slightly larger file.
+        embedded = await pdfDoc.embedFont(await loadSignatureFont());
+      } catch (err) {
+        // Never block a send over the typeface: fall back to an italic.
+        console.error('[pdf] signature font unavailable, using Times Italic', err);
+        embedded = await pdfDoc.embedFont(StandardFonts.TimesRomanItalic);
+      }
+    } else {
+      // Unknown values (older or hand-built payloads) draw in Helvetica.
+      embedded = await pdfDoc.embedFont(FONT_MAP[family] ?? FONT_MAP.helvetica);
+    }
     fontCache[family] = embedded;
     return embedded;
   }
@@ -165,8 +186,16 @@ export async function generateCertificatePdf(
     size = size * (imgWidth / CERT_WIDTH);
     const width = font.widthOfTextAtSize(text, size);
     const height = font.heightAtSize(size);
+    // Distance from the anchor point down to the baseline. The standard fonts
+    // keep their long-standing placement. The signature font has very tall
+    // ascenders and descenders, so it is centered the way the browser centers
+    // a line of text (half of ascent minus descent); otherwise the PDF would
+    // sit visibly lower than the editor preview.
+    const ascent = font.heightAtSize(size, { descender: false });
+    const baselineDrop =
+      family === 'signature' ? (ascent - (height - ascent)) / 2 : height / 2;
     const pxX = (xPct / 100) * imgWidth - width / 2;
-    const pxY = ((100 - yPct) / 100) * imgHeight - height / 2;
+    const pxY = ((100 - yPct) / 100) * imgHeight - baselineDrop;
     const { r, g, b } = hexToRgb(hex);
     page.drawText(text, {
       x: pxX,

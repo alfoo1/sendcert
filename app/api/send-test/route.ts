@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { errorMessage, logEvent } from '@/lib/events';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { generateCertificatePdf } from '@/lib/pdf';
+import { generateCertificatePdf, type PdfFontFamily } from '@/lib/pdf';
 import { PRESET_TEMPLATES } from '@/lib/templates';
 import {
   createTransporter,
@@ -41,7 +41,7 @@ type ExtraFieldPayload = {
   y: number;
   fontSize: number;
   color: string;
-  fontFamily?: 'helvetica' | 'times' | 'courier';
+  fontFamily?: PdfFontFamily;
 };
 
 type SendTestBody = {
@@ -54,7 +54,7 @@ type SendTestBody = {
     y: number;
     fontSize: number;
     color: string;
-    fontFamily?: 'helvetica' | 'times' | 'courier';
+    fontFamily?: PdfFontFamily;
   };
   emailConfig: {
     subject: string;

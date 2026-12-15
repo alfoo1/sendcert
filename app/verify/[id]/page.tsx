@@ -9,7 +9,7 @@ import {
   type CertificateBatch,
   type FontFamily,
 } from '@/lib/certificates';
-import { sans } from '@/components/landing/fonts';
+import { sans, signature } from '@/components/landing/fonts';
 import { LocaleProvider } from '@/components/i18n/LocaleProvider';
 import { localizePath, tx, type Locale, type Tx } from '@/lib/i18n';
 import ShareActions from './ShareActions';
@@ -80,6 +80,7 @@ const SVG_FONTS: Record<FontFamily, string> = {
   helvetica: 'Helvetica, Arial, sans-serif',
   times: 'Georgia, "Times New Roman", serif',
   courier: '"Courier New", monospace',
+  signature: signature.style.fontFamily,
 };
 
 const homeLink = (locale: Locale) =>
@@ -112,8 +113,8 @@ function CertificateSvg({ batch, name }: { batch: CertificateBatch; name: string
           y={(o.y / 100) * batch.height}
           fontSize={o.fontSize * (batch.width / CERT_WIDTH)}
           fill={o.color}
-          fontFamily={SVG_FONTS[o.fontFamily ?? 'helvetica']}
-          fontWeight={700}
+          fontFamily={SVG_FONTS[o.fontFamily ?? 'helvetica'] ?? SVG_FONTS.helvetica}
+          fontWeight={o.fontFamily === 'signature' ? 400 : 700}
           textAnchor="middle"
           dominantBaseline="central"
         >

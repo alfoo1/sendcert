@@ -14,13 +14,14 @@ import CertificateRenderer, {
   CERT_HEIGHT,
 } from './CertificateRenderer';
 import { useLocale, useTx } from '@/components/i18n/LocaleProvider';
+import { signature } from '@/components/landing/fonts';
 
 export type TextConfig = {
   x: number; // percentage 0-100 (center of text)
   y: number;
   fontSize: number;
   color: string;
-  fontFamily: 'helvetica' | 'times' | 'courier';
+  fontFamily: FontFamily;
 };
 
 type Props = {
@@ -343,12 +344,14 @@ export default function ConfigStep({
                   fontSize: `${previewFontSize}px`,
                   color: textConfig.color,
                   fontFamily:
-                    textConfig.fontFamily === 'times'
-                      ? 'Georgia, serif'
-                      : textConfig.fontFamily === 'courier'
-                        ? 'ui-monospace, Menlo, monospace'
-                        : 'Helvetica, Arial, sans-serif',
-                  fontWeight: 700,
+                    textConfig.fontFamily === 'signature'
+                      ? signature.style.fontFamily
+                      : textConfig.fontFamily === 'times'
+                        ? 'Georgia, serif'
+                        : textConfig.fontFamily === 'courier'
+                          ? 'ui-monospace, Menlo, monospace'
+                          : 'Helvetica, Arial, sans-serif',
+                  fontWeight: textConfig.fontFamily === 'signature' ? 400 : 700,
                 }}
               >
                 {sampleName}
@@ -379,12 +382,15 @@ export default function ConfigStep({
                       fontSize: `${field.fontSize * scale}px`,
                       color: field.color,
                       fontFamily:
-                        field.fontFamily === 'times'
-                          ? 'Georgia, serif'
-                          : field.fontFamily === 'courier'
-                            ? 'ui-monospace, Menlo, monospace'
-                            : 'Helvetica, Arial, sans-serif',
-                      fontWeight: 700,
+                        field.fontFamily === 'signature'
+                          ? signature.style.fontFamily
+                          : field.fontFamily === 'times'
+                            ? 'Georgia, serif'
+                            : field.fontFamily === 'courier'
+                              ? 'ui-monospace, Menlo, monospace'
+                              : 'Helvetica, Arial, sans-serif',
+                      // The handwriting face has a single weight.
+                      fontWeight: field.fontFamily === 'signature' ? 400 : 700,
                     }}
                   >
                     {field.value || (
@@ -832,6 +838,9 @@ export default function ConfigStep({
                   <option value="helvetica">Helvetica</option>
                   <option value="times">Times</option>
                   <option value="courier">Courier</option>
+                  <option value="signature">
+                    {t({ en: 'Signature (handwritten)', es: 'Firma (manuscrita)' })}
+                  </option>
                 </select>
               </div>
             </div>
