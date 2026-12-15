@@ -135,8 +135,8 @@ const FAQ: { q: Tx; a: Tx }[] = [
       es: '¿Podemos usar nuestro propio diseño de certificado?',
     },
     a: {
-      en: 'Yes. Upload a PNG or JPG of your design and position the recipient’s name on it, or start from one of the built-in templates and add your logo and colors.',
-      es: 'Sí. Sube un PNG o JPG de tu diseño y ubica el nombre del destinatario sobre él, o empieza con una de las plantillas incluidas y agrega tu logo y tus colores.',
+      en: 'Yes. Upload a PNG, JPG or PDF of your design and position the recipient’s name on it, or start from one of the built-in templates and add your logo and colors.',
+      es: 'Sí. Sube un PNG, JPG o PDF de tu diseño y ubica el nombre del destinatario sobre él, o empieza con una de las plantillas incluidas y agrega tu logo y tus colores.',
     },
   },
   {
