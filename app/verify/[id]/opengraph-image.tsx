@@ -6,6 +6,7 @@ import {
   getCertificate,
   type FontFamily,
 } from '@/lib/certificates';
+import { loadSignatureFont } from '@/lib/signatureFont';
 
 // Preview card for LinkedIn / social shares of a verification page: the
 // certificate with the recipient's name on the left, details on the right.
@@ -15,11 +16,22 @@ export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
 // Metric-compatible stand-ins for the PDF's standard fonts.
-const NAME_FONTS: Record<FontFamily, string> = {
+const NAME_FONTS: Record<Exclude<FontFamily, 'signature'>, string> = {
   helvetica: 'Arimo',
   times: 'Tinos',
   courier: 'Cousine',
 };
+// The handwriting face is the same file the PDF embeds.
+const SIGNATURE_FONT = 'Signature';
+
+async function loadSignature(): Promise<ArrayBuffer | null> {
+  try {
+    const buf = await loadSignatureFont();
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+  } catch {
+    return null;
+  }
+}
 
 async function loadGoogleFont(family: string, weight: number): Promise<ArrayBuffer | null> {
   try {
@@ -38,17 +50,24 @@ async function loadGoogleFont(family: string, weight: number): Promise<ArrayBuff
 export default async function Image({ params }: { params: { id: string } }) {
   const cert = await getCertificate(params.id, { withDesign: true });
   const batch = cert?.certificate_batches ?? null;
-  const nameFont = NAME_FONTS[batch?.text_config.fontFamily ?? 'helvetica'];
+  const nameFamily = batch?.text_config.fontFamily ?? 'helvetica';
+  const nameFont =
+    nameFamily === 'signature' ? null : (NAME_FONTS[nameFamily] ?? NAME_FONTS.helvetica);
+  const usesSignature =
+    !!batch &&
+    [batch.text_config, ...(batch.extra_fields ?? [])].some((o) => o.fontFamily === 'signature');
 
-  const [inter400, inter700, certFont] = await Promise.all([
+  const [inter400, inter700, certFont, signatureFont] = await Promise.all([
     loadGoogleFont('Inter', 400),
     loadGoogleFont('Inter', 700),
-    loadGoogleFont(nameFont, 700),
+    nameFont ? loadGoogleFont(nameFont, 700) : null,
+    usesSignature ? loadSignature() : null,
   ]);
   const fonts = [
     inter400 && { name: 'Inter', data: inter400, weight: 400 as const, style: 'normal' as const },
     inter700 && { name: 'Inter', data: inter700, weight: 700 as const, style: 'normal' as const },
-    certFont && { name: nameFont, data: certFont, weight: 700 as const, style: 'normal' as const },
+    certFont && nameFont && { name: nameFont, data: certFont, weight: 700 as const, style: 'normal' as const },
+    signatureFont && { name: SIGNATURE_FONT, data: signatureFont, weight: 400 as const, style: 'normal' as const },
   ].filter(Boolean) as { name: string; data: ArrayBuffer; weight: 400 | 700; style: 'normal' }[];
 
   if (!cert) {
@@ -102,6 +121,7 @@ export default async function Image({ params }: { params: { id: string } }) {
           )}
           {overlays.map((o, i) => {
             const fontSize = Math.max(8, o.fontSize * (w / CERT_WIDTH));
+            const handwritten = o.fontFamily === 'signature' && !!signatureFont;
             return (
               <div
                 key={i}
@@ -115,9 +135,13 @@ export default async function Image({ params }: { params: { id: string } }) {
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize,
-                  fontWeight: 700,
+                  fontWeight: handwritten ? 400 : 700,
                   color: o.color,
-                  fontFamily: i === 0 && certFont ? nameFont : 'Inter',
+                  fontFamily: handwritten
+                    ? SIGNATURE_FONT
+                    : i === 0 && certFont && nameFont
+                      ? nameFont
+                      : 'Inter',
                   whiteSpace: 'nowrap',
                 }}
               >

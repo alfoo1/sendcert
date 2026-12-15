@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { errorMessage, logEvent } from '@/lib/events';
-import { generateCertificatePdf } from '@/lib/pdf';
+import { generateCertificatePdf, type PdfFontFamily } from '@/lib/pdf';
 import { PRESET_TEMPLATES } from '@/lib/templates';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -31,14 +31,14 @@ export async function POST(req: NextRequest) {
       y: number;
       fontSize: number;
       color: string;
-      fontFamily?: 'helvetica' | 'times' | 'courier';
+      fontFamily?: PdfFontFamily;
       extraFields?: Array<{
         text: string;
         x: number;
         y: number;
         fontSize: number;
         color: string;
-        fontFamily?: 'helvetica' | 'times' | 'courier';
+        fontFamily?: PdfFontFamily;
       }>;
     };
 

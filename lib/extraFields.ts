@@ -3,7 +3,8 @@ import { LOCALE_TAG, type Locale } from '@/lib/i18n';
 // Extra text overlays drawn on the certificate, alongside the recipient name.
 // Each field is a free-floating piece of vector text (drawn by pdf-lib, not
 // baked into the html2canvas capture) so it stays crisp at any zoom.
-export type FontFamily = 'helvetica' | 'times' | 'courier';
+// 'signature' is a handwriting typeface, meant for the signer's name.
+export type FontFamily = 'helvetica' | 'times' | 'courier' | 'signature';
 
 export type ExtraField = {
   id: string;
@@ -40,9 +41,10 @@ export function defaultExtraFields(locale: Locale = 'en'): ExtraField[] {
       value: es ? 'Firma' : 'Signature',
       x: 25,
       y: 85,
-      fontSize: 22,
+      // The handwriting face runs small for its point size, so it starts bigger.
+      fontSize: 34,
       color: '#1f2937',
-      fontFamily: 'helvetica',
+      fontFamily: 'signature',
     },
     {
       id: makeId(),
