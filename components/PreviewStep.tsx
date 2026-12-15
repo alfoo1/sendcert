@@ -12,6 +12,8 @@ import FeedbackModal from './FeedbackModal';
 import { trackEvent } from './Analytics';
 import { useLocale, useTx } from '@/components/i18n/LocaleProvider';
 import { localizePath, tx, type Locale } from '@/lib/i18n';
+import { sendDetailPath } from '@/lib/accountPaths';
+import { formatLocalDateTime } from '@/components/account/LocalDateTime';
 
 type Props = {
   templateDataUrl: string | null;
@@ -70,8 +72,20 @@ type SendState =
       failed: number;
       results: ResultEntry[];
       loggedIn: boolean;
+      // Scheduled sends: when the emails go out and the send to manage.
+      scheduledFor?: string;
+      batchId?: string;
     }
   | { phase: 'error'; message: string };
+
+// What the server says about "send later" (GET /api/schedule).
+type ScheduleInfo = { enabled: boolean; loggedIn: boolean; minLeadMinutes: number; maxDays: number };
+
+// Value for <input type="datetime-local"> in the browser's own time zone.
+function toLocalInputValue(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
 // Parses a web ReadableStream carrying Server-Sent Events. Yields one JSON
 // object per `data:` line.
@@ -173,6 +187,23 @@ export default function PreviewStep({
   const [feedbackRecipientCount, setFeedbackRecipientCount] = useState(0);
   const completedSignatureRef = useRef<string | null>(null);
 
+  // "Send later": offered only when the server supports it.
+  const [scheduleInfo, setScheduleInfo] = useState<ScheduleInfo | null>(null);
+  const [scheduleOn, setScheduleOn] = useState(false);
+  const [scheduleValue, setScheduleValue] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/schedule', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: ScheduleInfo | null) => {
+        if (!cancelled && data?.enabled) setScheduleInfo(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const firstValid = recipients.find((r) => r.name && isValidEmail(r.email));
   const previewName = firstValid?.name ?? (locale === 'es' ? 'María González' : 'Maria Johnson');
 
@@ -265,8 +296,11 @@ export default function PreviewStep({
     if (completedSignatureRef.current === signature) return;
     completedSignatureRef.current = signature;
 
-    trackEvent('certificates_sent', { recipientCount: sendState.sent });
-    if (sendState.failed === 0) {
+    trackEvent(sendState.scheduledFor ? 'certificates_scheduled' : 'certificates_sent', {
+      recipientCount: sendState.sent,
+    });
+    // The feedback question is about a delivered send; skip it for scheduled ones.
+    if (sendState.failed === 0 && !sendState.scheduledFor) {
       setFeedbackRecipientCount(sendState.sent);
       setFeedbackOpen(true);
     }
@@ -280,6 +314,8 @@ export default function PreviewStep({
       });
       return;
     }
+    const scheduling = scheduleOn && Boolean(scheduleInfo?.enabled);
+    if (scheduling && !scheduleReady) return;
     const startedAt = Date.now();
     setSendState({
       phase: 'sending',
@@ -302,6 +338,12 @@ export default function PreviewStep({
           extraFields: toApiExtraFields(extraFields),
           templateKind,
           locale,
+          ...(scheduling && scheduleDate
+            ? {
+                scheduledAt: scheduleDate.toISOString(),
+                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              }
+            : {}),
         }),
       });
 
@@ -319,7 +361,10 @@ export default function PreviewStep({
 
       if (!res.ok || !res.body) {
         const data = await res.json().catch(() => ({}));
-        reportRequestFailure('/api/send-emails', res.status, data.error ?? 'Sending failed (no body)');
+        // A scheduling rule the sender can fix (time, account) is not a failure to report.
+        if (!(scheduling && (res.status === 400 || res.status === 401))) {
+          reportRequestFailure('/api/send-emails', res.status, data.error ?? 'Sending failed (no body)');
+        }
         setSendState({
           phase: 'error',
           message: data.error ?? t('Sending failed.', 'No se pudo completar el envío.'),
@@ -338,7 +383,7 @@ export default function PreviewStep({
       for await (const event of parseEventStream<
         | { type: 'start'; total: number; loggedIn?: boolean }
         | { type: 'progress'; completed: number; total: number; result: ResultEntry }
-        | { type: 'done'; sent: number; failed: number }
+        | { type: 'done'; sent: number; failed: number; scheduledFor?: string; batchId?: string }
       >(res.body)) {
         if (event.type === 'start') {
           total = event.total;
@@ -362,6 +407,8 @@ export default function PreviewStep({
             failed: event.failed,
             results: [...accumulated],
             loggedIn,
+            scheduledFor: event.scheduledFor,
+            batchId: event.batchId,
           });
         }
       }
@@ -442,6 +489,39 @@ export default function PreviewStep({
     }
   }
 
+  // "Send later" derived values. The picked time is in the browser's zone.
+  const scheduleDate = (() => {
+    if (!scheduleValue) return null;
+    const d = new Date(scheduleValue);
+    return Number.isNaN(d.getTime()) ? null : d;
+  })();
+  const scheduleMin = new Date(Date.now() + ((scheduleInfo?.minLeadMinutes ?? 10) + 1) * 60_000);
+  const scheduleMax = new Date(Date.now() + (scheduleInfo?.maxDays ?? 29) * 86_400_000);
+  const scheduleTimeError = !scheduleDate
+    ? null
+    : scheduleDate < scheduleMin
+      ? t(
+          `Pick a time at least ${scheduleInfo?.minLeadMinutes ?? 10} minutes from now.`,
+          `Elige una hora al menos ${scheduleInfo?.minLeadMinutes ?? 10} minutos después de ahora.`,
+        )
+      : scheduleDate > scheduleMax
+        ? t(
+            `A send can be scheduled up to ${scheduleInfo?.maxDays ?? 29} days ahead.`,
+            `Un envío se puede programar hasta ${scheduleInfo?.maxDays ?? 29} días antes.`,
+          )
+        : null;
+  const verificationOff = emailConfig.verification === false;
+  const scheduleReady =
+    Boolean(scheduleInfo?.loggedIn) && !verificationOff && Boolean(scheduleDate) && !scheduleTimeError;
+  const scheduling = scheduleOn && Boolean(scheduleInfo?.enabled);
+  const timeZoneName = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      return '';
+    }
+  })();
+
   // Progress-derived values during a send.
   const isSending = sendState.phase === 'sending';
   const progressPct =
@@ -501,6 +581,8 @@ export default function PreviewStep({
               sent={sendState.sent}
               loggedIn={sendState.loggedIn}
               results={sendState.results}
+              scheduledFor={sendState.scheduledFor}
+              batchId={sendState.batchId}
               onResetAll={onResetAll}
               onResetAudience={onResetAudience}
             />
@@ -615,20 +697,122 @@ export default function PreviewStep({
                 )}
               </div>
 
+              {/* Send now or later */}
+              {scheduleInfo?.enabled && !isSending && (
+                <fieldset className="mt-4 rounded-lg border border-gray-200 bg-white p-4">
+                  <legend className="px-1 text-sm font-semibold text-gray-900">
+                    {t('When to send', 'Cuándo enviar')}
+                  </legend>
+                  <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-gray-800">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="radio"
+                        name="send-when"
+                        checked={!scheduleOn}
+                        onChange={() => setScheduleOn(false)}
+                        className="h-4 w-4 accent-brand-600"
+                      />
+                      {t('Now', 'Ahora')}
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="radio"
+                        name="send-when"
+                        checked={scheduleOn}
+                        onChange={() => {
+                          setScheduleOn(true);
+                          if (!scheduleValue) {
+                            // Start from the next full hour, a sensible default.
+                            const next = new Date(Date.now() + 60 * 60_000);
+                            next.setMinutes(0, 0, 0);
+                            setScheduleValue(toLocalInputValue(next < scheduleMin ? scheduleMin : next));
+                          }
+                        }}
+                        className="h-4 w-4 accent-brand-600"
+                      />
+                      {t('Schedule for later', 'Programar para más tarde')}
+                    </label>
+                  </div>
+
+                  {scheduleOn && !scheduleInfo.loggedIn && (
+                    <div className="mt-3 rounded-md bg-brand-50 p-3 text-xs text-gray-800">
+                      <p>
+                        {t(
+                          'Scheduling needs a free account, so you can review or cancel the send before it goes out. Your design stays saved in this browser; you will need to add the recipient list again.',
+                          'Para programar necesitas una cuenta gratis, así puedes revisar o cancelar el envío antes de que salga. Tu diseño queda guardado en este navegador; tendrás que volver a cargar la lista de destinatarios.',
+                        )}
+                      </p>
+                      <a
+                        href={`${localizePath('/login', locale)}?next=${encodeURIComponent(localizePath('/app', locale))}`}
+                        className="mt-2 inline-block font-semibold text-brand-700 underline"
+                      >
+                        {t('Create a free account →', 'Crear una cuenta gratis →')}
+                      </a>
+                    </div>
+                  )}
+
+                  {scheduleOn && scheduleInfo.loggedIn && verificationOff && (
+                    <p className="mt-3 text-xs text-amber-800">
+                      {t(
+                        'Turn the verification page on (previous step) to schedule this send.',
+                        'Activa la página de verificación (paso anterior) para programar este envío.',
+                      )}
+                    </p>
+                  )}
+
+                  {scheduleOn && scheduleInfo.loggedIn && !verificationOff && (
+                    <div className="mt-3">
+                      <label htmlFor="schedule-at" className="block text-xs font-medium text-gray-600">
+                        {t('Date and time', 'Fecha y hora')}
+                      </label>
+                      <input
+                        id="schedule-at"
+                        type="datetime-local"
+                        value={scheduleValue}
+                        min={toLocalInputValue(scheduleMin)}
+                        max={toLocalInputValue(scheduleMax)}
+                        onChange={(e) => setScheduleValue(e.target.value)}
+                        className="mt-1 block w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm"
+                      />
+                      {scheduleTimeError ? (
+                        <p className="mt-1.5 text-xs font-medium text-red-700">{scheduleTimeError}</p>
+                      ) : (
+                        <p className="mt-1.5 text-[11px] leading-snug text-gray-500">
+                          {timeZoneName
+                            ? t(`Your time zone: ${timeZoneName}. `, `Tu zona horaria: ${timeZoneName}. `)
+                            : ''}
+                          {t(
+                            'Until then you can remove people or cancel the send from your dashboard.',
+                            'Hasta ese momento puedes quitar personas o cancelar el envío desde tu panel.',
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </fieldset>
+              )}
+
               {/* Main CTA */}
               {!isSending && (
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={validRecipients.length === 0}
+                  disabled={validRecipients.length === 0 || (scheduling && !scheduleReady)}
                   className="mt-4 w-full rounded-lg bg-brand-600 px-6 py-3 font-semibold text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {validRecipients.length === 1
-                    ? t('Send to 1 recipient', 'Enviar a 1 destinatario')
-                    : t(
-                        `Send to ${validRecipients.length} recipients`,
-                        `Enviar a ${validRecipients.length} destinatarios`,
-                      )}
+                  {scheduling
+                    ? validRecipients.length === 1
+                      ? t('Schedule for 1 recipient', 'Programar para 1 destinatario')
+                      : t(
+                          `Schedule for ${validRecipients.length} recipients`,
+                          `Programar para ${validRecipients.length} destinatarios`,
+                        )
+                    : validRecipients.length === 1
+                      ? t('Send to 1 recipient', 'Enviar a 1 destinatario')
+                      : t(
+                          `Send to ${validRecipients.length} recipients`,
+                          `Enviar a ${validRecipients.length} destinatarios`,
+                        )}
                 </button>
               )}
 
@@ -639,6 +823,7 @@ export default function PreviewStep({
                   total={sendState.total}
                   progressPct={progressPct}
                   etaSeconds={etaSeconds}
+                  scheduling={scheduling}
                 />
               )}
             </>
@@ -660,6 +845,8 @@ export default function PreviewStep({
           sent={sendState.sent}
           failed={sendState.failed}
           results={sendState.results}
+          scheduledFor={sendState.scheduledFor}
+          batchId={sendState.batchId}
           onDownloadFailed={() => downloadFailedCsv(sendState.results, locale)}
         />
       )}
@@ -686,11 +873,13 @@ function SendingPanel({
   total,
   progressPct,
   etaSeconds,
+  scheduling,
 }: {
   completed: number;
   total: number;
   progressPct: number;
   etaSeconds: number | null;
+  scheduling?: boolean;
 }) {
   const locale = useLocale();
   const t = useTx();
@@ -714,7 +903,9 @@ function SendingPanel({
         </svg>
         <div className="flex-1">
           <p className="text-sm font-semibold text-gray-900">
-            {t({ en: `Sending ${completed} of ${total}…`, es: `Enviando ${completed} de ${total}…` })}
+            {scheduling
+              ? t({ en: `Preparing ${completed} of ${total}…`, es: `Preparando ${completed} de ${total}…` })
+              : t({ en: `Sending ${completed} of ${total}…`, es: `Enviando ${completed} de ${total}…` })}
           </p>
           {total > 5 && etaSeconds !== null && (
             <p className="text-xs text-gray-500">{formatEta(etaSeconds, locale)}</p>
@@ -738,17 +929,22 @@ function SuccessPanel({
   sent,
   loggedIn,
   results,
+  scheduledFor,
+  batchId,
   onResetAll,
   onResetAudience,
 }: {
   sent: number;
   loggedIn: boolean;
   results: ResultEntry[];
+  scheduledFor?: string;
+  batchId?: string;
   onResetAll: () => void;
   onResetAudience: () => void;
 }) {
   const locale = useLocale();
   const t = useTx();
+  const scheduledText = scheduledFor ? formatLocalDateTime(scheduledFor, locale, true) : '';
   const verifyHost =
     typeof window !== 'undefined'
       ? window.location.host
@@ -808,22 +1004,48 @@ function SuccessPanel({
       </div>
 
       <p className="mt-4 text-xl font-bold text-gray-900">
-        {t({
-          en: `${sent} ${sent === 1 ? 'certificate' : 'certificates'} sent successfully!`,
-          es: `¡${sent} ${sent === 1 ? 'certificado enviado' : 'certificados enviados'} con éxito!`,
-        })}
+        {scheduledFor
+          ? t({
+              en: `${sent} ${sent === 1 ? 'certificate' : 'certificates'} scheduled`,
+              es: `${sent} ${sent === 1 ? 'certificado programado' : 'certificados programados'}`,
+            })
+          : t({
+              en: `${sent} ${sent === 1 ? 'certificate' : 'certificates'} sent successfully!`,
+              es: `¡${sent} ${sent === 1 ? 'certificado enviado' : 'certificados enviados'} con éxito!`,
+            })}
       </p>
       <p className="mt-1 text-sm text-gray-600">
-        {t({
-          en: 'Your recipients should be receiving their emails in the next few minutes.',
-          es: 'Tus destinatarios recibirán sus correos en los próximos minutos.',
-        })}
+        {scheduledFor
+          ? t({
+              en: `The emails go out on ${scheduledText}. Nothing has been sent yet.`,
+              es: `Los correos salen el ${scheduledText}. Todavía no se envió nada.`,
+            })
+          : t({
+              en: 'Your recipients should be receiving their emails in the next few minutes.',
+              es: 'Tus destinatarios recibirán sus correos en los próximos minutos.',
+            })}
       </p>
+      {scheduledFor && batchId && (
+        <div className="mt-6 rounded-xl border border-brand-200 bg-brand-50 p-4 text-left text-sm">
+          <p className="text-gray-800">
+            {t({
+              en: 'Someone did not attend, or you spotted a mistake? Remove people or cancel the whole send from your dashboard, any time before it goes out.',
+              es: '¿Alguien no asistió o encontraste un error? Quita personas o cancela todo el envío desde tu panel, en cualquier momento antes de que salga.',
+            })}
+          </p>
+          <a
+            href={sendDetailPath(locale, batchId)}
+            className="mt-3 inline-block rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-brand-700"
+          >
+            {t({ en: 'Review the scheduled send →', es: 'Revisar el envío programado →' })}
+          </a>
+        </div>
+      )}
 
       {/* Every certificate with a verify ID (guests included) is listed so the
           sender can open or share the links. Guests also see a light nudge to
           create an account — the only place we mention auth in the core flow. */}
-      {verified.length > 0 && (
+      {verified.length > 0 && !scheduledFor && (
         <div className="mt-6 rounded-xl border border-gray-200 bg-white p-4 text-left">
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -920,25 +1142,42 @@ function ResultsReport({
   sent,
   failed,
   results,
+  scheduledFor,
+  batchId,
   onDownloadFailed,
 }: {
   sent: number;
   failed: number;
   results: ResultEntry[];
+  scheduledFor?: string;
+  batchId?: string;
   onDownloadFailed: () => void;
 }) {
   const t = useTx();
+  const locale = useLocale();
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
         <div className="text-2xl">⚠️</div>
         <div className="flex-1">
           <p className="font-semibold text-amber-900">
-            {t({
-              en: `${sent} sent successfully · ${failed} failed`,
-              es: `${sent} enviados con éxito · ${failed} con error`,
-            })}
+            {scheduledFor
+              ? t({
+                  en: `${sent} scheduled for ${formatLocalDateTime(scheduledFor, locale, true)} · ${failed} failed`,
+                  es: `${sent} programados para el ${formatLocalDateTime(scheduledFor, locale, true)} · ${failed} con error`,
+                })
+              : t({
+                  en: `${sent} sent successfully · ${failed} failed`,
+                  es: `${sent} enviados con éxito · ${failed} con error`,
+                })}
           </p>
+          {scheduledFor && batchId && sent > 0 && (
+            <p className="text-sm text-amber-800">
+              <a href={sendDetailPath(locale, batchId)} className="font-medium underline">
+                {t({ en: 'Review the scheduled send', es: 'Revisar el envío programado' })}
+              </a>
+            </p>
+          )}
           <p className="text-sm text-amber-800">
             {t({
               en: 'Download the failed list, fix the issues, and re-upload only those rows.',
@@ -971,7 +1210,9 @@ function ResultsReport({
                 <td className="px-4 py-2 font-mono text-xs">{r.email}</td>
                 <td className="px-4 py-2">
                   {r.status === 'ok' ? (
-                    <span className="text-green-700">{t({ en: '✓ Sent', es: '✓ Enviado' })}</span>
+                    <span className="text-green-700">
+                      {scheduledFor ? t({ en: '✓ Scheduled', es: '✓ Programado' }) : t({ en: '✓ Sent', es: '✓ Enviado' })}
+                    </span>
                   ) : (
                     <span className="text-red-700" title={r.error}>
                       ✗ {r.error ?? 'Error'}

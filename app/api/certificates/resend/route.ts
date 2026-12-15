@@ -18,6 +18,7 @@ import { hashIp } from '@/lib/quota';
 import { isValidEmail } from '@/lib/validation';
 import { isLocale, tx, type Locale } from '@/lib/i18n';
 import type { TextOverlay } from '@/lib/certificates';
+import { isPendingSchedule } from '@/lib/schedule';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -71,6 +72,25 @@ export async function POST(req: NextRequest) {
   };
   const locale: Locale = isLocale(batch.locale) ? batch.locale : 'en';
   const t = (en: string, es: string) => tx(locale, { en, es });
+
+  // A scheduled send that has not gone out yet can't be resent: the person
+  // would get it twice. (Separate query: works before migration 0012 runs.)
+  const { data: schedule } = await supabase
+    .from('certificate_batches')
+    .select('scheduled_for')
+    .eq('id', cert.batch_id as string)
+    .maybeSingle();
+  if (isPendingSchedule(schedule?.scheduled_for as string | null | undefined)) {
+    return NextResponse.json(
+      {
+        error: t(
+          'This send is scheduled and has not gone out yet. Remove the person from it, or wait until it is sent.',
+          'Este envío está programado y todavía no salió. Quita a la persona del envío o espera a que se envíe.',
+        ),
+      },
+      { status: 409 },
+    );
+  }
 
   const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().replace(/\s+/g, ' ') : (cert.recipient_name as string);
   const email = typeof body.email === 'string' && body.email.trim() ? body.email.trim() : ((cert.recipient_email as string | null) ?? '');

@@ -238,6 +238,33 @@ function renderText(message: MailMessage): string {
   return `${message.body}${verifyLine}\n\n—\n${t(COPY.sentWith)} SendCert · ${t(COPY.tagline)}: ${footerUrl(locale)}`;
 }
 
+/** The rendered parts of one email, shared by SMTP and scheduled sends. */
+export type BuiltMail = {
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  attachments?: MailMessage['attachments'];
+  headers?: Record<string, string>;
+  replyTo?: string;
+};
+
+export function buildMail(cfg: ServerSmtpConfig, message: MailMessage): BuiltMail {
+  const fromName = (message.fromName ?? cfg.fromName).replace(/["<>]/g, '');
+  const replyTo = message.replyTo || cfg.replyTo;
+  return {
+    from: `"${fromName}" <${cfg.fromEmail}>`,
+    to: message.to,
+    subject: message.subject,
+    text: message.text ?? renderText(message),
+    html: message.html ?? renderHtml(message),
+    attachments: message.attachments,
+    ...(message.headers ? { headers: message.headers } : {}),
+    ...(replyTo ? { replyTo } : {}),
+  };
+}
+
 /**
  * Sends one email with an HTML layout plus a plain-text alternative.
  */
@@ -246,15 +273,5 @@ export async function sendMail(
   cfg: ServerSmtpConfig,
   message: MailMessage,
 ) {
-  const fromName = (message.fromName ?? cfg.fromName).replace(/["<>]/g, '');
-  return transporter.sendMail({
-    from: `"${fromName}" <${cfg.fromEmail}>`,
-    to: message.to,
-    subject: message.subject,
-    text: message.text ?? renderText(message),
-    html: message.html ?? renderHtml(message),
-    attachments: message.attachments,
-    ...(message.headers ? { headers: message.headers } : {}),
-    ...(message.replyTo || cfg.replyTo ? { replyTo: message.replyTo || cfg.replyTo } : {}),
-  });
+  return transporter.sendMail(buildMail(cfg, message));
 }

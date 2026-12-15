@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import AccountShell from '@/components/account/AccountShell';
 import RecipientsTable from '@/components/account/RecipientsTable';
+import ScheduledSendBanner from '@/components/account/ScheduledSendBanner';
+import { isPendingSchedule } from '@/lib/schedule';
 import { getSendDetail, sendDetailPath } from '@/lib/account';
 import { LOCALE_TAG, localizePath, tx, type Locale } from '@/lib/i18n';
 import { getLoggedInUser } from '@/lib/session';
@@ -26,11 +28,12 @@ export default async function SendView({ locale, batchId }: { locale: Locale; ba
     day: 'numeric',
     timeZone: 'America/Argentina/Buenos_Aires',
   });
+  const pending = isPendingSchedule(send.scheduledFor);
   const stats = [
     send.recipients.length === 1
       ? t('1 recipient', '1 destinatario')
       : t(`${send.recipients.length} recipients`, `${send.recipients.length} destinatarios`),
-    t(`${send.linkedInAdds} added to LinkedIn`, `${send.linkedInAdds} lo agregaron a LinkedIn`),
+    ...(pending ? [] : [t(`${send.linkedInAdds} added to LinkedIn`, `${send.linkedInAdds} lo agregaron a LinkedIn`)]),
   ];
   if (send.failed) {
     stats.push(t(`${send.failed} could not be delivered`, `${send.failed} no se pudieron entregar`));
@@ -75,7 +78,21 @@ export default async function SendView({ locale, batchId }: { locale: Locale; ba
         </p>
       ) : null}
 
-      <RecipientsTable locale={locale} siteUrl={SITE_URL} recipients={send.recipients} />
+      {pending && send.scheduledFor ? (
+        <ScheduledSendBanner
+          locale={locale}
+          batchId={send.batchId}
+          scheduledFor={send.scheduledFor}
+          recipients={send.recipients.length}
+        />
+      ) : null}
+
+      <RecipientsTable
+        locale={locale}
+        siteUrl={SITE_URL}
+        recipients={send.recipients}
+        pendingBatchId={pending ? send.batchId : undefined}
+      />
     </AccountShell>
   );
 }

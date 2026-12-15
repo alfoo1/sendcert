@@ -1,13 +1,16 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { Recipient } from '@/lib/account';
 import { tx, type Locale } from '@/lib/i18n';
+import { dashboardPath } from '@/lib/accountPaths';
 import { reportRequestFailure } from '@/lib/clientEvents';
 
 type RowState =
   | { mode: 'idle' }
   | { mode: 'confirm' }
+  | { mode: 'confirmRemove' }
   | { mode: 'edit'; name: string; email: string }
   | { mode: 'sending' }
   | { mode: 'done'; message: string }
@@ -17,16 +20,22 @@ type RowState =
  * Recipients of one send with their verification links. Each row can be
  * resent, or edited (name/email typo) and resent; the verification ID stays
  * the same so shared links keep working.
+ *
+ * While a scheduled send has not gone out (`pendingBatchId`), nothing can be
+ * resent yet: each row can be removed from the send instead.
  */
 export default function RecipientsTable({
   locale,
   siteUrl,
   recipients: initial,
+  pendingBatchId,
 }: {
   locale: Locale;
   siteUrl: string;
   recipients: Recipient[];
+  pendingBatchId?: string;
 }) {
+  const router = useRouter();
   const t = (en: string, es: string) => tx(locale, { en, es });
   const [recipients, setRecipients] = useState(initial);
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -66,6 +75,32 @@ export default function RecipientsTable({
     }
   }
 
+  async function remove(r: Recipient) {
+    if (!pendingBatchId) return;
+    setRow(r.verifyId, { mode: 'sending' });
+    try {
+      const res = await fetch(`/api/batches/${pendingBatchId}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ verifyId: r.verifyId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const message = data.error ?? t('Could not remove.', 'No se pudo quitar.');
+        if (res.status >= 500) reportRequestFailure('/api/batches/cancel', res.status, message);
+        setRow(r.verifyId, { mode: 'error', message });
+        return;
+      }
+      setRecipients((prev) => prev.filter((p) => p.verifyId !== r.verifyId));
+      // The last one out removes the send itself.
+      if (data.remaining === 0) router.push(dashboardPath(locale));
+      router.refresh();
+    } catch (err) {
+      reportRequestFailure('/api/batches/cancel', null, err instanceof Error ? err.message : String(err));
+      setRow(r.verifyId, { mode: 'error', message: t('Network error. Try again.', 'Error de conexión. Inténtalo de nuevo.') });
+    }
+  }
+
   function copy(verifyId: string) {
     navigator.clipboard?.writeText(`${siteUrl}/verify/${verifyId}`).catch(() => {});
     setCopied(verifyId);
@@ -87,10 +122,15 @@ export default function RecipientsTable({
         )}
       </div>
       <p className="mt-1 text-xs text-gray-500">
-        {t(
-          'Resending uses the same design, message and verification link, and counts as 1 certificate of your monthly limit.',
-          'Reenviar usa el mismo diseño, mensaje y enlace de verificación, y cuenta como 1 certificado de tu límite mensual.',
-        )}
+        {pendingBatchId
+          ? t(
+              'Removing someone cancels their email before it goes out and frees 1 certificate of your monthly limit.',
+              'Quitar a alguien cancela su correo antes de que salga y libera 1 certificado de tu límite mensual.',
+            )
+          : t(
+              'Resending uses the same design, message and verification link, and counts as 1 certificate of your monthly limit.',
+              'Reenviar usa el mismo diseño, mensaje y enlace de verificación, y cuenta como 1 certificado de tu límite mensual.',
+            )}
       </p>
 
       <div className="mt-3 overflow-x-auto rounded-xl border border-gray-200">
@@ -147,7 +187,26 @@ export default function RecipientsTable({
                   </td>
                   <td className="px-4 py-3 text-xs text-gray-600">{r.linkedInAdded ? t('✓ Added', '✓ Agregado') : '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-right text-xs">
-                    {state.mode === 'idle' && (
+                    {state.mode === 'idle' && pendingBatchId && (
+                      <button
+                        type="button"
+                        onClick={() => setRow(r.verifyId, { mode: 'confirmRemove' })}
+                        className="font-medium text-red-700 hover:underline"
+                      >
+                        {t('Remove', 'Quitar')}
+                      </button>
+                    )}
+                    {state.mode === 'confirmRemove' && (
+                      <span className="flex justify-end gap-3">
+                        <button type="button" onClick={() => remove(r)} className="font-semibold text-red-700 hover:underline">
+                          {t('Remove from this send?', '¿Quitar de este envío?')}
+                        </button>
+                        <button type="button" onClick={() => setRow(r.verifyId, { mode: 'idle' })} className="text-gray-500 hover:text-gray-900">
+                          {t('Cancel', 'Cancelar')}
+                        </button>
+                      </span>
+                    )}
+                    {state.mode === 'idle' && !pendingBatchId && (
                       <span className="flex justify-end gap-3">
                         <button type="button" onClick={() => setRow(r.verifyId, { mode: 'confirm' })} className="font-medium text-brand-600 hover:underline" disabled={!r.email}>
                           {t('Resend', 'Reenviar')}
@@ -186,7 +245,9 @@ export default function RecipientsTable({
                         </button>
                       </span>
                     )}
-                    {state.mode === 'sending' && <span className="text-gray-500">{t('Sending…', 'Enviando…')}</span>}
+                    {state.mode === 'sending' && (
+                      <span className="text-gray-500">{pendingBatchId ? t('Removing…', 'Quitando…') : t('Sending…', 'Enviando…')}</span>
+                    )}
                     {state.mode === 'done' && <span className="text-green-700">✓ {state.message}</span>}
                     {state.mode === 'error' && (
                       <span className="flex flex-col items-end gap-1">

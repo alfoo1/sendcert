@@ -5,14 +5,24 @@ import sharp from 'sharp';
 import { generateCertificatePdf } from '@/lib/pdf';
 import { PRESET_TEMPLATES } from '@/lib/templates';
 import {
+  buildMail,
   createTransporter,
   loadSmtpConfigFromEnv,
   renderTemplate,
   linkedInRedirectFor,
   sendMail,
   verifyUrlFor,
+  type MailMessage,
   type ServerSmtpConfig,
 } from '@/lib/mail';
+import { cancelScheduledEmail, isSchedulingConfigured, scheduleEmail } from '@/lib/resendApi';
+import {
+  SCHEDULE_MAX_DAYS,
+  SCHEDULE_MIN_LEAD_MINUTES,
+  dateInTimeZone,
+  parseScheduledAt,
+  safeTimeZone,
+} from '@/lib/schedule';
 import { resolveCertificateName } from '@/lib/linkedin';
 import { isValidEmail } from '@/lib/validation';
 import { isLocale, tx, type Locale } from '@/lib/i18n';
@@ -85,6 +95,10 @@ type SendEmailsBody = {
   templateKind?: string;
   // Language of the wizard: email card, verification page and share texts.
   locale?: string;
+  // Scheduled send (accounts only): ISO instant to deliver at, and the
+  // sender's time zone so the certificate carries that day's date.
+  scheduledAt?: string | null;
+  timeZone?: string;
 };
 
 type ResultEntry = {
@@ -97,7 +111,7 @@ type ResultEntry = {
 };
 
 type ServerEvent =
-  | { type: 'start'; total: number; loggedIn: boolean }
+  | { type: 'start'; total: number; loggedIn: boolean; scheduledFor?: string }
   | {
       type: 'progress';
       completed: number;
@@ -109,6 +123,9 @@ type ServerEvent =
       sent: number;
       failed: number;
       usage: { used: number; limit: number; remaining: number };
+      // Scheduled sends: when the emails go out, and the send to manage.
+      scheduledFor?: string;
+      batchId?: string;
     };
 
 // Certificates don't expire unless CERTIFICATE_VALID_YEARS is set.
@@ -128,6 +145,11 @@ const CERTIFICATE_VALID_YEARS = Number(process.env.CERTIFICATE_VALID_YEARS ?? 0)
  * template is stored once per batch. Guest rows never store the recipient's
  * email; account rows keep it for the sender's history. The verify_id is
  * streamed back so the success screen can list the /verify/<id> links.
+ *
+ * Scheduled sends (`scheduledAt`, accounts only): everything above happens
+ * right away, but each email is handed to the provider to deliver at the
+ * chosen time instead of going out now. The provider's id of each email is
+ * kept on its certificate so the send can be cancelled from the dashboard.
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json()) as SendEmailsBody;
@@ -167,6 +189,64 @@ export async function POST(req: NextRequest) {
   const ipHash = hashIp(getClientIp(req));
   if (!userId && guestSendingPaused()) {
     return NextResponse.json({ error: guestPausedMessage(locale), tier: 'guest' }, { status: 403 });
+  }
+
+  // ---------- Scheduled send (optional) ----------
+  let scheduledAt: Date | null = null;
+  const scheduleTimeZone = safeTimeZone(body.timeZone);
+  if (body.scheduledAt !== undefined && body.scheduledAt !== null && body.scheduledAt !== '') {
+    if (!userId) {
+      return NextResponse.json(
+        {
+          error: tx(locale, {
+            en: 'Create a free account to schedule a send.',
+            es: 'Crea una cuenta gratis para programar un envío.',
+          }),
+          needsAccount: true,
+        },
+        { status: 401 },
+      );
+    }
+    if (!isSchedulingConfigured() || !isSupabaseServiceConfigured()) {
+      return NextResponse.json(
+        {
+          error: tx(locale, {
+            en: 'Scheduling is not available right now. You can still send now.',
+            es: 'La programación no está disponible en este momento. Puedes enviar ahora.',
+          }),
+        },
+        { status: 503 },
+      );
+    }
+    // The verification record is what lets a scheduled send be listed and cancelled.
+    if (emailConfig?.verification === false) {
+      return NextResponse.json(
+        {
+          error: tx(locale, {
+            en: 'Turn the verification page on to schedule this send.',
+            es: 'Activa la página de verificación para programar este envío.',
+          }),
+        },
+        { status: 400 },
+      );
+    }
+    const parsed = parseScheduledAt(body.scheduledAt);
+    if (!parsed.ok) {
+      const error =
+        parsed.error === 'too_soon'
+          ? tx(locale, {
+              en: `Pick a time at least ${SCHEDULE_MIN_LEAD_MINUTES} minutes from now.`,
+              es: `Elige una hora al menos ${SCHEDULE_MIN_LEAD_MINUTES} minutos después de ahora.`,
+            })
+          : parsed.error === 'too_far'
+            ? tx(locale, {
+                en: `A send can be scheduled up to ${SCHEDULE_MAX_DAYS} days ahead.`,
+                es: `Un envío se puede programar hasta ${SCHEDULE_MAX_DAYS} días antes.`,
+              })
+            : tx(locale, { en: 'That date and time is not valid.', es: 'Esa fecha y hora no es válida.' });
+      return NextResponse.json({ error }, { status: 400 });
+    }
+    scheduledAt = parsed.at;
   }
   const blocked = await screenSend({
     route: '/api/send-emails',
@@ -298,8 +378,12 @@ export async function POST(req: NextRequest) {
   const issuerName = emailConfig.issuerName?.trim().slice(0, 150) || null;
 
   // Pre-build today / expiry dates once so all rows in this batch agree.
-  const issuedDate = new Date();
-  const issuedDateIso = issuedDate.toISOString().slice(0, 10);
+  // A scheduled certificate is dated the day it is delivered, in the
+  // sender's time zone.
+  const issuedDate = scheduledAt ?? new Date();
+  const issuedDateIso = scheduledAt
+    ? dateInTimeZone(scheduledAt, scheduleTimeZone)
+    : issuedDate.toISOString().slice(0, 10);
   let expiryDateIso: string | null = null;
   if (CERTIFICATE_VALID_YEARS > 0) {
     const expiryDate = new Date(issuedDate);
@@ -336,6 +420,7 @@ export async function POST(req: NextRequest) {
           height,
           text_config: textConfig,
           extra_fields: extraFields ?? [],
+          ...(scheduledAt ? { scheduled_for: scheduledAt.toISOString() } : {}),
           // Accounts only: lets the dashboard resend with the same message.
           ...(userId
             ? {
@@ -353,6 +438,26 @@ export async function POST(req: NextRequest) {
       console.error('Preparing certificate batch failed:', err);
     }
   }
+  // Without its record a scheduled send could not be cancelled: stop here,
+  // before anything is handed to the provider.
+  if (scheduledAt && (!supabaseService || !batchId)) {
+    if (userId) await consumeUserQuota(userId, -validRecipients.length);
+    await logEvent('send.failed', {
+      message: 'Scheduled send could not be prepared (batch not saved)',
+      path: '/api/send-emails',
+      detail: { stage: 'schedule_batch' },
+      userId,
+    });
+    return NextResponse.json(
+      {
+        error: tx(locale, {
+          en: 'We could not prepare the scheduled send. Nothing was sent; please try again.',
+          es: 'No pudimos preparar el envío programado. No se envió nada; inténtalo de nuevo.',
+        }),
+      },
+      { status: 500 },
+    );
+  }
 
   const encoder = new TextEncoder();
 
@@ -366,6 +471,7 @@ export async function POST(req: NextRequest) {
         type: 'start',
         total: validRecipients.length,
         loggedIn: Boolean(userId),
+        ...(scheduledAt ? { scheduledFor: scheduledAt.toISOString() } : {}),
       });
 
       let sent = 0;
@@ -421,7 +527,7 @@ export async function POST(req: NextRequest) {
 
           verifyId = await reserveVerifyId(name, email);
 
-          await sendMail(transporter, smtpConfig, {
+          const message: MailMessage = {
             to: email,
             replyTo: senderReplyTo,
             subject: renderTemplate(emailConfig.subject, { name }),
@@ -437,7 +543,34 @@ export async function POST(req: NextRequest) {
             linkedInUrl: verifyId ? linkedInRedirectFor(verifyId, 'add', 'email') : undefined,
             verifyId: verifyId ?? undefined,
             locale,
-          });
+          };
+          if (scheduledAt) {
+            if (!verifyId || !supabaseService) throw new Error('Could not save the certificate record.');
+            const built = buildMail(smtpConfig, message);
+            const providerId = await scheduleEmail({
+              from: built.from,
+              to: built.to,
+              subject: built.subject,
+              html: built.html,
+              text: built.text,
+              replyTo: built.replyTo,
+              attachments: built.attachments?.map((a) => ({ filename: a.filename, content: a.content })),
+              scheduledAt,
+            });
+            // The provider's id is the only way to cancel this email later.
+            const { error: idError } = await supabaseService
+              .from('certificates_issued')
+              .update({ provider_email_id: providerId })
+              .eq('verify_id', verifyId);
+            if (idError) {
+              await cancelScheduledEmail(providerId).catch((err) =>
+                console.error('Cancelling an untracked scheduled email failed:', err),
+              );
+              throw new Error('Could not save the scheduled email.');
+            }
+          } else {
+            await sendMail(transporter, smtpConfig, message);
+          }
           sent += 1;
           result = { email, name, status: 'ok', verifyId: verifyId ?? undefined };
         } catch (err) {
@@ -495,6 +628,7 @@ export async function POST(req: NextRequest) {
         sent,
         failed,
         usage: { used: usage.used, limit: usage.limit, remaining: usage.remaining },
+        ...(scheduledAt && batchId ? { scheduledFor: scheduledAt.toISOString(), batchId } : {}),
       });
 
       controller.close();

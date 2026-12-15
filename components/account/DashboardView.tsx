@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import AccountShell from '@/components/account/AccountShell';
+import LocalDateTime from '@/components/account/LocalDateTime';
 import { getAccountUser, getSends, sendDetailPath } from '@/lib/account';
 import { listEventsWithCounts } from '@/lib/eventMode/store';
 import { formatEventDate } from '@/lib/eventMode/format';
@@ -148,7 +149,20 @@ export default async function DashboardView({ locale }: { locale: Locale }) {
               <tbody className="divide-y divide-gray-100">
                 {sends.map((send) => (
                   <tr key={send.batchId ?? `${send.createdAt}-${send.credential}`}>
-                    <td className="whitespace-nowrap px-4 py-3 text-gray-700">{formatDate(send.createdAt, locale)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-gray-700">
+                      {send.scheduledFor ? (
+                        <span className="inline-flex flex-col">
+                          <span className="w-fit rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700">
+                            {t('Scheduled', 'Programado')}
+                          </span>
+                          <span className="mt-0.5 text-xs text-gray-600">
+                            <LocalDateTime iso={send.scheduledFor} locale={locale} />
+                          </span>
+                        </span>
+                      ) : (
+                        formatDate(send.createdAt, locale)
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       {send.batchId ? (
                         <Link href={sendDetailPath(locale, send.batchId)} className="font-medium text-gray-900 hover:text-brand-700">

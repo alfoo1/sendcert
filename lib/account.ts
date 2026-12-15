@@ -1,5 +1,5 @@
 import { createServiceSupabaseClient } from '@/lib/supabase';
-import { isLocale, localizePath, type Locale } from '@/lib/i18n';
+import { isLocale, type Locale } from '@/lib/i18n';
 import type { TextOverlay } from '@/lib/certificates';
 
 // Data for the signed-in dashboard (/dashboard, /es/panel). Every query is
@@ -18,6 +18,8 @@ export type SendSummary = {
   createdAt: string;
   credential: string | null;
   recipients: number;
+  // Set while a scheduled send has not gone out yet.
+  scheduledFor: string | null;
 };
 
 export type Recipient = {
@@ -38,6 +40,8 @@ export type SendDetail = {
   // Deliveries that failed (only known for sends after November 2026).
   failed: number | null;
   linkedInAdds: number;
+  // When a scheduled send goes out (also set once it has); null = sent at once.
+  scheduledFor: string | null;
 };
 
 export type BatchDesign = {
@@ -51,13 +55,8 @@ export type BatchDesign = {
   issuer: string | null;
 };
 
-/** /dashboard in the right language, plus the per-send detail path. */
-export function dashboardPath(locale: Locale): string {
-  return localizePath('/dashboard', locale);
-}
-export function sendDetailPath(locale: Locale, batchId: string): string {
-  return locale === 'es' ? `/es/panel/envios/${batchId}` : `/dashboard/sends/${batchId}`;
-}
+// The dashboard paths live in a browser-safe module; re-exported for callers here.
+export { dashboardPath, sendDetailPath } from '@/lib/accountPaths';
 
 function startOfMonthUtc(): string {
   const now = new Date();
@@ -79,14 +78,33 @@ export async function getAccountUser(userId: string, fallbackEmail: string | nul
   };
 }
 
+/**
+ * Scheduled sends that have not gone out yet: batch id → delivery time.
+ * A separate query so the dashboard keeps working before migration 0012 runs.
+ */
+async function pendingSchedules(userId: string): Promise<Map<string, string>> {
+  const pending = new Map<string, string>();
+  const { data } = await createServiceSupabaseClient()
+    .from('certificate_batches')
+    .select('id, scheduled_for')
+    .eq('user_id', userId)
+    .gt('scheduled_for', new Date().toISOString())
+    .limit(500);
+  for (const row of data ?? []) pending.set(row.id as string, row.scheduled_for as string);
+  return pending;
+}
+
 /** The account's sends, newest first (one row per batch). */
 export async function getSends(userId: string): Promise<SendSummary[]> {
-  const { data } = await createServiceSupabaseClient()
-    .from('certificates_issued')
-    .select('batch_id, course_name, created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(5000);
+  const [{ data }, pending] = await Promise.all([
+    createServiceSupabaseClient()
+      .from('certificates_issued')
+      .select('batch_id, course_name, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(5000),
+    pendingSchedules(userId).catch(() => new Map<string, string>()),
+  ]);
   const groups = new Map<string, SendSummary>();
   for (const row of data ?? []) {
     const batchId = (row.batch_id as string | null) ?? null;
@@ -98,7 +116,13 @@ export async function getSends(userId: string): Promise<SendSummary[]> {
       group.recipients += 1;
       if (createdAt < group.createdAt) group.createdAt = createdAt;
     } else {
-      groups.set(key, { batchId, createdAt, credential, recipients: 1 });
+      groups.set(key, {
+        batchId,
+        createdAt,
+        credential,
+        recipients: 1,
+        scheduledFor: (batchId && pending.get(batchId)) || null,
+      });
     }
   }
   return Array.from(groups.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -131,7 +155,7 @@ export async function getSendDetail(userId: string, batchId: string): Promise<Se
     .maybeSingle();
   if (!batch) return null;
 
-  const [{ data: certs }, { data: logs }] = await Promise.all([
+  const [{ data: certs }, { data: logs }, { data: schedule }] = await Promise.all([
     supabase
       .from('certificates_issued')
       .select('verify_id, recipient_name, recipient_email, course_name, issuer_name, issued_date')
@@ -140,6 +164,8 @@ export async function getSendDetail(userId: string, batchId: string): Promise<Se
       .order('recipient_name', { ascending: true })
       .limit(5000),
     supabase.from('send_log').select('failed').eq('batch_id', batchId),
+    // Separate so the page keeps working before migration 0012 runs.
+    supabase.from('certificate_batches').select('scheduled_for').eq('id', batchId).maybeSingle(),
   ]);
   const rows = certs ?? [];
   const added = await linkedInAdds(rows.map((r) => r.verify_id as string));
@@ -159,6 +185,7 @@ export async function getSendDetail(userId: string, batchId: string): Promise<Se
     })),
     failed: logs && logs.length > 0 ? logs.reduce((sum, l) => sum + ((l.failed as number) ?? 0), 0) : null,
     linkedInAdds: added.size,
+    scheduledFor: (schedule?.scheduled_for as string | null | undefined) ?? null,
   };
 }
 
