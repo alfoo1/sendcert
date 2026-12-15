@@ -1,6 +1,7 @@
 import type { Locale } from '@/lib/i18n';
 
-// Browser-only autosave of the certificate design (not the recipient list).
+// Browser autosave of the certificate design (not the recipient list). For
+// signed-in users, components/useAccountDraft.ts also saves it to the account.
 // IndexedDB instead of localStorage because template images and logos are
 // data URLs that easily exceed localStorage's ~5 MB limit.
 
@@ -23,6 +24,15 @@ export type DesignDraft = {
   content: unknown;
   extraFields: unknown;
   emailConfig: unknown;
+  /** Signed-in users only. Absent in guests' drafts and in older ones. */
+  account?: DraftLink;
+};
+
+/** How the browser copy relates to the one in the account (lib/accountDraft.ts). */
+export type DraftLink = {
+  revision: string | null;
+  /** No changes since it was last synced with the account. */
+  clean: boolean;
 };
 
 function openDb(): Promise<IDBDatabase> {

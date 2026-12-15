@@ -10,7 +10,7 @@ export const PRIVACY_COPY = {
   },
 };
 
-const UPDATED = { en: 'Last updated: November 27, 2026', es: 'Última actualización: 27 de noviembre de 2026' };
+const UPDATED = { en: 'Last updated: December 15, 2026', es: 'Última actualización: 15 de diciembre de 2026' };
 
 /** /privacy and /es/privacidad. Keep both languages in sync. */
 export default function PrivacyPage({ locale }: { locale: Locale }) {
@@ -77,6 +77,10 @@ function PrivacyEn() {
         We store your email address, a display name derived from it, your plan and your monthly usage. You sign in with
         a one-time link sent to your email; we don&apos;t use passwords.
       </p>
+      <p>
+        While you are signed in, we also save the certificate design you are working on (its texts, images and email
+        message) so you can continue it on another device. The recipient list is not part of it.
+      </p>
 
       <h3>Other things you may send us</h3>
       <ul>
@@ -123,6 +127,7 @@ function PrivacyEn() {
       <h2>How long we keep data</h2>
       <ul>
         <li>AI assistant drafts: 24 hours.</li>
+        <li>The design in progress in your account: until you start over or ask us to delete it.</li>
         <li>Error logs: 90 days.</li>
         <li>Messages blocked as possible abuse: 30 days.</li>
         <li>Events and their invitees&apos; answers: 12 months after the event.</li>
@@ -209,6 +214,11 @@ function PrivacyEs() {
         Guardamos tu correo, un nombre visible tomado de ese correo, tu plan y tu uso mensual. Inicias sesión con un
         enlace de un solo uso que te llega por correo; no usamos contraseñas.
       </p>
+      <p>
+        Mientras tienes la sesión iniciada, también guardamos el diseño de certificado en el que estás trabajando (sus
+        textos, imágenes y el mensaje del correo) para que puedas seguirlo en otro dispositivo. La lista de
+        destinatarios no forma parte de él.
+      </p>
 
       <h3>Otras cosas que puedes enviarnos</h3>
       <ul>
@@ -258,6 +268,7 @@ function PrivacyEs() {
       <h2>Cuánto tiempo guardamos los datos</h2>
       <ul>
         <li>Borradores de asistentes de IA: 24 horas.</li>
+        <li>El diseño en curso de tu cuenta: hasta que empieces de cero o nos pidas eliminarlo.</li>
         <li>Registros de errores: 90 días.</li>
         <li>Mensajes bloqueados por posible abuso: 30 días.</li>
         <li>Eventos y las respuestas de sus invitados: 12 meses después del evento.</li>

@@ -5,13 +5,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import StepIndicator from '@/components/StepIndicator';
 import { CERT_HEIGHT, CERT_WIDTH } from '@/components/CertificateRenderer';
 import { trackEvent } from '@/components/Analytics';
-import { clearDraft, loadDraft, saveDraft } from '@/lib/draft';
+import { clearDraft, loadDraft, saveDraft, type DesignDraft } from '@/lib/draft';
 import TemplateStep from '@/components/TemplateStep';
 import ConfigStep, { type TextConfig } from '@/components/ConfigStep';
 import StudentsStep, { type Recipient } from '@/components/StudentsStep';
 import EmailStep, { type EmailConfig } from '@/components/EmailStep';
 import PreviewStep from '@/components/PreviewStep';
 import AccountOffer, { useWizardSession } from '@/components/AccountOffer';
+import { useAccountDraft } from '@/components/useAccountDraft';
 import { PRESET_TEMPLATES } from '@/lib/templates';
 import type { AiDraft } from '@/lib/aiDrafts';
 import type { BatchDesign } from '@/lib/account';
@@ -55,6 +56,15 @@ function defaultEmailConfig(locale: Locale): EmailConfig {
       };
 }
 
+function formatSavedAt(iso: string, locale: Locale): string {
+  return new Date(iso).toLocaleString(LOCALE_TAG[locale], {
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 /** The certificate wizard (/app in English, /es/app in Spanish). */
 export default function WizardPage({ locale }: { locale: Locale }) {
   return (
@@ -65,7 +75,8 @@ export default function WizardPage({ locale }: { locale: Locale }) {
 }
 
 // Main wizard. State lives in the component; the design (not the recipient
-// list) is autosaved in the browser so a refresh or a later visit resumes it.
+// list) is autosaved in the browser so a refresh or a later visit resumes it,
+// and in the account when there is one, so another device can resume it too.
 function Wizard({ locale }: { locale: Locale }) {
   const t = (en: string, es: string) => tx(locale, { en, es });
   const [step, setStep] = useState(1);
@@ -113,7 +124,7 @@ function Wizard({ locale }: { locale: Locale }) {
   // `draftLoaded` blocks saving until the stored draft has been read, so the
   // empty initial state never overwrites it.
   const [draftLoaded, setDraftLoaded] = useState(false);
-  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftRestored, setDraftRestored] = useState<'browser' | 'account' | null>(null);
   // Drafts prepared by an AI assistant through the MCP server arrive as
   // /app?draft=<id> and take precedence over the browser autosave.
   const [assistantDraft, setAssistantDraft] = useState<
@@ -124,6 +135,54 @@ function Wizard({ locale }: { locale: Locale }) {
   const [reusedDesign, setReusedDesign] = useState<
     { status: 'loaded'; date: string } | { status: 'unavailable' } | null
   >(null);
+
+  // Everything that gets autosaved; null until there is a template.
+  const design = useMemo<DesignDraft | null>(
+    () =>
+      templateDataUrl || templateId
+        ? {
+            savedAt: 0,
+            templateDataUrl,
+            templateId,
+            renderedTemplateDataUrl,
+            textConfig,
+            content,
+            extraFields,
+            emailConfig,
+          }
+        : null,
+    [templateDataUrl, templateId, renderedTemplateDataUrl, textConfig, content, extraFields, emailConfig],
+  );
+
+  /** Puts a saved draft on screen. False if its template no longer exists. */
+  const applyDraft = useCallback((draft: DesignDraft, from: 'browser' | 'account'): boolean => {
+    if (!draft.templateDataUrl && !PRESET_TEMPLATES.some((p) => p.id === draft.templateId)) return false;
+    setTemplateDataUrl(draft.templateDataUrl);
+    setTemplateId(draft.templateId);
+    setRenderedTemplateDataUrl(draft.renderedTemplateDataUrl);
+    setTextConfig(draft.textConfig as TextConfig);
+    setContent(draft.content as CertificateContent | null);
+    setExtraFields(draft.extraFields as ExtraField[]);
+    setEmailConfig(draft.emailConfig as EmailConfig);
+    setStep(2);
+    setDraftRestored(from);
+    return true;
+  }, []);
+
+  const accountDraft = useAccountDraft({
+    locale,
+    active: Boolean(session?.loggedIn) && draftLoaded,
+    design,
+    busy: step > 2 || recipients.length > 0,
+    onOpen: (draft) => {
+      if (applyDraft(draft, 'account')) {
+        // These described the design that was on screen before.
+        setReusedDesign(null);
+        setAssistantDraft(null);
+      }
+    },
+  });
+  const { restoreLink, linkFor, linkVersion } = accountDraft;
 
   useEffect(() => {
     let cancelled = false;
@@ -228,20 +287,7 @@ function Wizard({ locale }: { locale: Locale }) {
 
       const draft = await loadDraft(locale);
       if (cancelled) return;
-      const knownTemplate =
-        draft?.templateDataUrl ||
-        (draft?.templateId && PRESET_TEMPLATES.some((t) => t.id === draft.templateId));
-      if (draft && knownTemplate) {
-        setTemplateDataUrl(draft.templateDataUrl);
-        setTemplateId(draft.templateId);
-        setRenderedTemplateDataUrl(draft.renderedTemplateDataUrl);
-        setTextConfig(draft.textConfig as TextConfig);
-        setContent(draft.content as CertificateContent | null);
-        setExtraFields(draft.extraFields as ExtraField[]);
-        setEmailConfig(draft.emailConfig as EmailConfig);
-        setStep(2);
-        setDraftRestored(true);
-      }
+      if (draft && applyDraft(draft, 'browser')) restoreLink(draft);
       setDraftLoaded(true);
     }
 
@@ -249,34 +295,15 @@ function Wizard({ locale }: { locale: Locale }) {
     return () => {
       cancelled = true;
     };
-  }, [locale]);
+  }, [locale, applyDraft, restoreLink]);
 
   useEffect(() => {
-    if (!draftLoaded || !(templateDataUrl || templateId)) return;
+    if (!draftLoaded || !design) return;
     const timer = setTimeout(() => {
-      saveDraft({
-        savedAt: Date.now(),
-        templateDataUrl,
-        templateId,
-        renderedTemplateDataUrl,
-        textConfig,
-        content,
-        extraFields,
-        emailConfig,
-      }, locale);
+      saveDraft({ ...design, savedAt: Date.now(), account: linkFor(design) }, locale);
     }, 600);
     return () => clearTimeout(timer);
-  }, [
-    locale,
-    draftLoaded,
-    templateDataUrl,
-    templateId,
-    renderedTemplateDataUrl,
-    textConfig,
-    content,
-    extraFields,
-    emailConfig,
-  ]);
+  }, [locale, draftLoaded, design, linkFor, linkVersion]);
 
   useEffect(() => {
     trackEvent('wizard_step', { step });
@@ -286,7 +313,8 @@ function Wizard({ locale }: { locale: Locale }) {
   // `resetAll` clears every wizard step — fresh start.
   function resetAll() {
     clearDraft(locale);
-    setDraftRestored(false);
+    accountDraft.discard();
+    setDraftRestored(null);
     setStep(1);
     setTemplateDataUrl(null);
     setTemplateId(null);
@@ -555,10 +583,15 @@ function Wizard({ locale }: { locale: Locale }) {
         {draftRestored && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-100 bg-brand-50 px-4 py-2.5 text-sm text-gray-700">
             <span>
-              {t(
-                'Welcome back. We restored your last certificate design.',
-                'Bienvenido de nuevo. Recuperamos tu último diseño de certificado.',
-              )}
+              {draftRestored === 'account'
+                ? t(
+                    'We opened the design saved in your account.',
+                    'Abrimos el diseño que tienes guardado en tu cuenta.',
+                  )
+                : t(
+                    'Welcome back. We restored your last certificate design.',
+                    'Bienvenido de nuevo. Recuperamos tu último diseño de certificado.',
+                  )}
             </span>
             <button
               type="button"
@@ -570,8 +603,50 @@ function Wizard({ locale }: { locale: Locale }) {
           </div>
         )}
 
+        {accountDraft.other && (
+          <div
+            role="status"
+            className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            <p className="font-medium">
+              {t(
+                `Your account has another design in progress, saved on ${formatSavedAt(accountDraft.other.savedAt, locale)}.`,
+                `Tu cuenta tiene otro diseño en curso, guardado el ${formatSavedAt(accountDraft.other.savedAt, locale)}.`,
+              )}
+            </p>
+            <p className="mt-0.5">
+              {t(
+                'An account keeps one design in progress. Choose which one to continue with; the other one is replaced.',
+                'La cuenta guarda un solo diseño en curso. Elige con cuál seguir; el otro se reemplaza.',
+              )}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-medium">
+              <button type="button" onClick={accountDraft.keepCurrent} className="underline hover:text-amber-950">
+                {design
+                  ? t('Keep the one on screen', 'Seguir con el que está en pantalla')
+                  : t('Start a new one', 'Empezar uno nuevo')}
+              </button>
+              <button type="button" onClick={accountDraft.openOther} className="underline hover:text-amber-950">
+                {t('Open the one in my account', 'Abrir el de mi cuenta')}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* From the design step on, when there is work worth keeping. */}
         {step >= 2 && <AccountOffer locale={locale} session={session} signedInHere={signedInHere} />}
+
+        {step >= 2 && accountDraft.status !== 'off' && !accountDraft.other && (
+          <p className="mb-2 text-right text-xs text-gray-500">
+            {accountDraft.status === 'saving' && t('Saving your design…', 'Guardando tu diseño…')}
+            {accountDraft.status === 'saved' && `✓ ${t('Design saved to your account', 'Diseño guardado en tu cuenta')}`}
+            {accountDraft.status === 'failed' &&
+              t(
+                "We couldn't save to your account. Your design is still saved in this browser.",
+                'No pudimos guardar en tu cuenta. Tu diseño sigue guardado en este navegador.',
+              )}
+          </p>
+        )}
 
         <div className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm sm:p-10">
           {step === 1 && (

@@ -153,14 +153,14 @@ export default function AccountOffer({
         <div className="min-w-0 flex-1 basis-80">
           <p className="font-medium text-gray-900">
             {t(
-              'Create a free account and keep your sends',
-              'Crea una cuenta gratis y conserva tus envíos',
+              'Create a free account and keep your designs and sends',
+              'Crea una cuenta gratis y conserva tus diseños y envíos',
             )}
           </p>
           <p className="mt-0.5">
             {t(
-              `Your design is already saved in this browser. An account also gives you a history of every send, lets you resend or fix a certificate, reuse your designs and send up to ${session.userLimit} certificates a month (guests: ${session.guestLimit}).`,
-              `Tu diseño ya se guarda en este navegador. Con una cuenta además tienes el historial de cada envío, puedes reenviar o corregir un certificado, reutilizar tus diseños y enviar hasta ${session.userLimit} certificados por mes (sin cuenta: ${session.guestLimit}).`,
+              `Right now your design is saved only in this browser. With an account you can continue it on any device, see the history of every send, resend or fix a certificate, and send up to ${session.userLimit} certificates a month (guests: ${session.guestLimit}).`,
+              `Ahora tu diseño se guarda solo en este navegador. Con una cuenta puedes seguirlo desde cualquier dispositivo, ver el historial de cada envío, reenviar o corregir un certificado y enviar hasta ${session.userLimit} certificados por mes (sin cuenta: ${session.guestLimit}).`,
             )}
           </p>
           <p className="mt-1 text-xs text-gray-500">
