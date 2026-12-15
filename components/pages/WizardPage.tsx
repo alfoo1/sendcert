@@ -11,6 +11,7 @@ import ConfigStep, { type TextConfig } from '@/components/ConfigStep';
 import StudentsStep, { type Recipient } from '@/components/StudentsStep';
 import EmailStep, { type EmailConfig } from '@/components/EmailStep';
 import PreviewStep from '@/components/PreviewStep';
+import AccountOffer, { useWizardSession } from '@/components/AccountOffer';
 import { PRESET_TEMPLATES } from '@/lib/templates';
 import type { AiDraft } from '@/lib/aiDrafts';
 import type { BatchDesign } from '@/lib/account';
@@ -68,6 +69,8 @@ export default function WizardPage({ locale }: { locale: Locale }) {
 function Wizard({ locale }: { locale: Locale }) {
   const t = (en: string, es: string) => tx(locale, { en, es });
   const [step, setStep] = useState(1);
+  // Guest or signed-in account. Guests are offered a free account (below).
+  const { session, signedInHere } = useWizardSession();
 
   // Step 1: template
   const [templateDataUrl, setTemplateDataUrl] = useState<string | null>(null);
@@ -464,6 +467,18 @@ function Wizard({ locale }: { locale: Locale }) {
               🔒 {t('Recipient emails are never published', 'Nunca publicamos los correos de tus destinatarios')}
             </span>
             <LanguageSwitcher locale={locale} enPath="/app" className="text-xs" />
+            {/* Account links open in a new tab: leaving the wizard would lose
+                the recipient list, which is never stored. */}
+            {session && (
+              <a
+                href={localizePath(session.loggedIn ? '/dashboard' : '/login', locale)}
+                target="_blank"
+                rel="noopener"
+                className="text-xs font-medium text-brand-700 transition-colors hover:text-brand-900"
+              >
+                {session.loggedIn ? t('My dashboard', 'Mi panel') : t('Sign in', 'Iniciar sesión')}
+              </a>
+            )}
             <Link
               href={localizePath('/', locale)}
               className="text-xs text-gray-400 transition-colors hover:text-gray-600"
@@ -474,8 +489,9 @@ function Wizard({ locale }: { locale: Locale }) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-10">
-        <div className="mb-10">
+      {/* The design step gets a wider page: the certificate needs the room. */}
+      <main className={`mx-auto px-6 py-10 ${step === 2 ? 'max-w-7xl' : 'max-w-5xl'}`}>
+        <div className="mx-auto mb-10 max-w-5xl">
           <StepIndicator currentStep={step} />
         </div>
 
@@ -553,6 +569,9 @@ function Wizard({ locale }: { locale: Locale }) {
             </button>
           </div>
         )}
+
+        {/* From the design step on, when there is work worth keeping. */}
+        {step >= 2 && <AccountOffer locale={locale} session={session} signedInHere={signedInHere} />}
 
         <div className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm sm:p-10">
           {step === 1 && (
