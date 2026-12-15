@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { PdfTemplateError, isPdfFile, pdfFirstPageToImage } from '@/lib/pdfTemplate';
+import { fitTemplateImage } from '@/lib/templateImage';
 import { PRESET_TEMPLATES, presetDescription, presetName } from '@/lib/templates';
 import { useLocale, useTx } from '@/components/i18n/LocaleProvider';
 import { localizePath } from '@/lib/i18n';
@@ -79,15 +80,24 @@ export default function TemplateStep({ templateDataUrl, templateId, onTemplateCh
       }
 
       const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          onTemplateChange({ templateDataUrl: reader.result, templateId: null });
+      reader.onload = async () => {
+        if (typeof reader.result !== 'string') return;
+        try {
+          onTemplateChange({ templateDataUrl: await fitTemplateImage(reader.result), templateId: null });
           trackEvent('template_selected', { source: 'upload', format: 'image' });
+        } catch {
+          setProblem(
+            t({
+              en: "We couldn't read this image. Export it again as PNG or JPG.",
+              es: 'No pudimos leer esta imagen. Expórtala de nuevo como PNG o JPG.',
+            }),
+          );
+          trackEvent('template_upload_failed', { format: 'image', reason: 'unreadable' });
         }
       };
       reader.readAsDataURL(file);
     },
-    [onTemplateChange, describePdfProblem],
+    [onTemplateChange, describePdfProblem, t],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({

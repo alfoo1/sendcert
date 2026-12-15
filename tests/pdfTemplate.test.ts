@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PdfTemplateError, encodeTemplateCanvas, isPdfFile, pdfRenderSize } from '@/lib/pdfTemplate';
+import { PdfTemplateError, isPdfFile, pdfRenderSize } from '@/lib/pdfTemplate';
+import { encodeTemplateCanvas } from '@/lib/templateImage';
 
 describe('isPdfFile', () => {
   it('accepts by type or by extension', () => {
