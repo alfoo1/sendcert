@@ -22,7 +22,8 @@ export default async function SendView({ locale, batchId }: { locale: Locale; ba
   const send = await getSendDetail(user.id, batchId);
   if (!send) notFound();
 
-  const date = new Date(send.createdAt).toLocaleDateString(LOCALE_TAG[locale], {
+  // A scheduled send is dated the day it went out, not the day it was set up.
+  const date = new Date(send.scheduledFor ?? send.createdAt).toLocaleDateString(LOCALE_TAG[locale], {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
