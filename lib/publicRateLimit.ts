@@ -1,14 +1,12 @@
-// Rate limit for public, token-based routes (/e/<token> answers, survey,
-// unsubscribe) so personal links can't be brute-forced. Tokens already have
-// 128 random bits; this adds a per-IP cap. In memory per server instance:
-// best effort on serverless, which is enough on top of the token entropy.
+// Rate limit for routes anyone can call (test emails). In memory per server
+// instance: best effort on serverless.
 
 type Window = { start: number; hits: number };
 const windows: Map<string, Window> = ((globalThis as { __sendcertPublicRl?: Map<string, Window> }).__sendcertPublicRl ??=
   new Map());
 
 /**
- * True when `key` (e.g. "rsvp|<ip>") is still under `limit` hits per
+ * True when `key` (e.g. "send-test|<ip hash>") is still under `limit` hits per
  * `windowMs`. Counts the hit.
  */
 export function allowPublicHit(key: string, limit: number, windowMs: number): boolean {
@@ -28,15 +26,4 @@ export function hitsSoFar(key: string, windowMs: number): number {
   const w = windows.get(key);
   if (!w || Date.now() - w.start > windowMs) return 0;
   return w.hits;
-}
-
-// Requests per IP per minute for each public action, and a stricter cap on
-// lookups of tokens that don't exist (the brute-force signature).
-export const PUBLIC_LIMITS = {
-  action: { limit: 60, windowMs: 60_000 },
-  unknownToken: { limit: 10, windowMs: 10 * 60_000 },
-} as const;
-
-export function clientIpFrom(headers: Headers): string {
-  return headers.get('x-forwarded-for')?.split(',')[0].trim() || headers.get('x-real-ip')?.trim() || 'unknown';
 }

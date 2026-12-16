@@ -4,7 +4,6 @@ import {
   isSupabaseServiceConfigured,
 } from '@/lib/supabase';
 import { deleteExpiredDrafts } from '@/lib/aiDrafts';
-import { deleteExpiredEvents } from '@/lib/eventMode/store';
 import { buildDigest, deleteOldEvents, recentEvents } from '@/lib/events';
 import { notifyOwner } from '@/lib/notify';
 import { deleteOldBlockedSends } from '@/lib/abuseGuard';
@@ -38,8 +37,6 @@ export async function GET(req: NextRequest) {
   await deleteOldEvents(90);
   // Text of blocked (abusive) sends is only kept 30 days.
   await deleteOldBlockedSends();
-  // Events and their invitees are deleted 12 months after the event.
-  await deleteExpiredEvents();
 
   // Daily email to the owner with the last 24 h of problems and sign-ins,
   // so failures users hit don't go unnoticed. Skipped on quiet days.
