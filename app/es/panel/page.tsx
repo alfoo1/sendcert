@@ -4,7 +4,7 @@ import DashboardView from '@/components/account/DashboardView';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Tus envíos',
+  title: 'Mi panel',
   robots: { index: false, follow: false },
 };
 

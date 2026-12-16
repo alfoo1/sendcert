@@ -4,7 +4,7 @@ import {
   isSupabaseServiceConfigured,
 } from '@/lib/supabase';
 import { deleteExpiredDrafts } from '@/lib/aiDrafts';
-import { buildDigest, deleteOldEvents, recentEvents } from '@/lib/events';
+import { buildDigest, deleteOldEvents, recentActivity, recentEvents } from '@/lib/events';
 import { notifyOwner } from '@/lib/notify';
 import { deleteOldBlockedSends } from '@/lib/abuseGuard';
 
@@ -45,7 +45,10 @@ export async function GET(req: NextRequest) {
   const fromScheduler =
     Boolean(secret) || (req.headers.get('user-agent') ?? '').toLowerCase().startsWith('vercel-cron');
   let digestSent = false;
-  const digest = fromScheduler ? buildDigest(await recentEvents(new Date(Date.now() - 86_400_000))) : null;
+  const yesterday = new Date(Date.now() - 86_400_000);
+  const digest = fromScheduler
+    ? buildDigest(await recentEvents(yesterday), await recentActivity(yesterday))
+    : null;
   if (digest) {
     try {
       await notifyOwner(digest.subject, digest.body);

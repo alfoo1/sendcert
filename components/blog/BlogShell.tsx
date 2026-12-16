@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import HeaderActions from '@/components/HeaderActions';
 import LanguageSwitcher from '@/components/i18n/LanguageSwitcher';
 import { LocaleProvider } from '@/components/i18n/LocaleProvider';
 import { LegalLinks } from '@/components/pages/DocShell';
@@ -16,17 +17,12 @@ export default function BlogShell({ locale, children }: { locale: Locale; childr
             </span>
             SendCert
           </Link>
-          <nav className="flex items-center gap-6 text-sm">
+          <nav className="flex items-center gap-4 text-sm sm:gap-6">
             <Link href={localizePath('/', locale)} className="hidden text-gray-600 hover:text-gray-900 sm:inline">
               {tx(locale, { en: 'Home', es: 'Inicio' })}
             </Link>
             <LanguageSwitcher locale={locale} enPath="/blog" />
-            <Link
-              href={localizePath('/app', locale)}
-              className="rounded-lg bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700"
-            >
-              {tx(locale, { en: 'Open app', es: 'Abrir app' })}
-            </Link>
+            <HeaderActions locale={locale} />
           </nav>
         </div>
       </header>

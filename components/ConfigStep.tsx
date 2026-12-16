@@ -459,7 +459,7 @@ export default function ConfigStep({
   };
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
       {/* ---------- LEFT: the certificate, which stays in view while the sidebar scrolls ---------- */}
       <div className="lg:sticky lg:top-4 lg:self-start">
         <h2 className="text-2xl font-bold text-gray-900">

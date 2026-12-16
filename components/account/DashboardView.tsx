@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import AccountShell from '@/components/account/AccountShell';
-import { getAccountUser, getSends, sendDetailPath } from '@/lib/account';
+import NextStep from '@/components/account/NextStep';
+import { getAccountUser, getDraftSummary, getSends, sendDetailPath } from '@/lib/account';
 import { LOCALE_TAG, localizePath, tx, type Locale } from '@/lib/i18n';
 import { USER_LIMIT } from '@/lib/quota';
 import { getLoggedInUser } from '@/lib/session';
@@ -30,69 +31,32 @@ export default async function DashboardView({ locale }: { locale: Locale }) {
   if (!user) redirect(`${localizePath('/login', locale)}?next=${encodeURIComponent(localizePath('/dashboard', locale))}`);
   if (!isSupabaseServiceConfigured()) {
     return (
-      <AccountShell locale={locale} enPath="/dashboard">
+      <AccountShell locale={locale} enPath="/dashboard" email={user.email ?? ''}>
         <p className="text-gray-600">{t('The dashboard is not available right now.', 'El panel no está disponible en este momento.')}</p>
       </AccountShell>
     );
   }
 
-  const [account, sends] = await Promise.all([
+  const [account, sends, draft] = await Promise.all([
     getAccountUser(user.id, user.email),
     getSends(user.id),
+    getDraftSummary(user.id),
   ]);
+  // The editor keeps the last design after sending it; only offer newer ones.
+  const pendingDraft =
+    draft && (!sends[0] || Date.parse(draft.savedAt) > Date.parse(sends[0].createdAt)) ? draft : null;
   const pct = Math.min(100, Math.round((account.sendsThisMonth / USER_LIMIT) * 100));
   const appPath = localizePath('/app', locale);
 
   return (
-    <AccountShell locale={locale} enPath="/dashboard">
-      <h1 className="text-3xl font-bold tracking-tight text-gray-900">{t('Your sends', 'Tus envíos')}</h1>
-      <p className="mt-1 text-sm text-gray-600">
-        {t('Signed in as', 'Sesión iniciada como')} <span className="font-medium">{account.email}</span> ·{' '}
-        {t('free plan', 'plan gratuito')}
-      </p>
+    <AccountShell locale={locale} enPath="/dashboard" email={account.email}>
+      <h1 className="text-3xl font-bold tracking-tight text-gray-900">{t('My dashboard', 'Mi panel')}</h1>
 
-      <section className="mt-8 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border border-gray-200 bg-white p-5 sm:col-span-2">
-          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-            {t('Certificates sent this month', 'Certificados enviados este mes')}
-          </p>
-          <p className="mt-2 text-3xl font-semibold text-gray-900">
-            {account.sendsThisMonth}
-            <span className="text-lg font-normal text-gray-400"> / {USER_LIMIT}</span>
-          </p>
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-100">
-            <div className={`h-full ${pct >= 90 ? 'bg-amber-500' : 'bg-brand-600'}`} style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-2 text-xs text-gray-500">
-            {t(`Resets on ${resetDate(locale)}.`, `Se reinicia el ${resetDate(locale)}.`)}
-          </p>
-        </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-            {t('From your AI assistant', 'Desde tu asistente de IA')}
-          </p>
-          <p className="mt-2 text-sm text-gray-700">
-            {t(
-              'Connect SendCert to Claude, ChatGPT or Gemini and prepare certificates from a chat.',
-              'Conecta SendCert a Claude, ChatGPT o Gemini y prepara certificados desde un chat.',
-            )}
-          </p>
-          <Link href={localizePath('/ai-assistants', locale)} className="mt-2 inline-block text-sm font-medium text-brand-600 hover:underline">
-            {t('How to connect →', 'Cómo conectarlo →')}
-          </Link>
-        </div>
-      </section>
+      <NextStep locale={locale} hasSends={sends.length > 0} accountDraft={pendingDraft} />
 
-      <section className="mt-10">
-        <h2 className="text-lg font-semibold text-gray-900">{t('Sends', 'Envíos')}</h2>
-        {sends.length === 0 ? (
-          <p className="mt-3 rounded-xl border border-dashed border-gray-300 bg-gray-50 p-6 text-sm text-gray-500">
-            {t('No certificates sent yet.', 'Todavía no enviaste certificados.')}{' '}
-            <Link href={appPath} className="font-medium text-brand-600 underline">
-              {t('Send your first batch →', 'Envía tu primer lote →')}
-            </Link>
-          </p>
-        ) : (
+      {sends.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-lg font-semibold text-gray-900">{t('Your sends', 'Tus envíos')}</h2>
           <div className="mt-3 overflow-x-auto rounded-xl border border-gray-200">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-left text-gray-600">
@@ -139,7 +103,39 @@ export default async function DashboardView({ locale }: { locale: Locale }) {
               </tbody>
             </table>
           </div>
-        )}
+        </section>
+      )}
+
+      <section className="mt-10 grid gap-4 sm:grid-cols-3">
+        <div className="rounded-xl border border-gray-200 bg-white p-5 sm:col-span-2">
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+            {t('Certificates sent this month', 'Certificados enviados este mes')}
+          </p>
+          <p className="mt-2 text-3xl font-semibold text-gray-900">
+            {account.sendsThisMonth}
+            <span className="text-lg font-normal text-gray-400"> / {USER_LIMIT}</span>
+          </p>
+          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-100">
+            <div className={`h-full ${pct >= 90 ? 'bg-amber-500' : 'bg-brand-600'}`} style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-2 text-xs text-gray-500">
+            {t('Free plan.', 'Plan gratuito.')} {t(`Resets on ${resetDate(locale)}.`, `Se reinicia el ${resetDate(locale)}.`)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-gray-200 bg-white p-5">
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+            {t('From your AI assistant', 'Desde tu asistente de IA')}
+          </p>
+          <p className="mt-2 text-sm text-gray-700">
+            {t(
+              'Connect SendCert to Claude, ChatGPT or Gemini and prepare certificates from a chat.',
+              'Conecta SendCert a Claude, ChatGPT o Gemini y prepara certificados desde un chat.',
+            )}
+          </p>
+          <Link href={localizePath('/ai-assistants', locale)} className="mt-2 inline-block text-sm font-medium text-brand-600 hover:underline">
+            {t('How to connect →', 'Cómo conectarlo →')}
+          </Link>
+        </div>
       </section>
     </AccountShell>
   );

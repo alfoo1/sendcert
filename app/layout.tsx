@@ -3,6 +3,7 @@ import './globals.css';
 import { Analytics as VercelAnalytics } from '@vercel/analytics/next';
 import Analytics from '@/components/Analytics';
 import ErrorReporter from '@/components/ErrorReporter';
+import PageActivity from '@/components/PageActivity';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
 const gscVerification = process.env.NEXT_PUBLIC_GSC_VERIFICATION;
@@ -78,6 +79,7 @@ export default function RootLayout({
       <body className="min-h-screen bg-white text-gray-900 antialiased">
         {children}
         <ErrorReporter />
+        <PageActivity />
         <Analytics />
         <VercelAnalytics />
       </body>

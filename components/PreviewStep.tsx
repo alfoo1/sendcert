@@ -1,6 +1,7 @@
 'use client';
 
 import { reportRequestFailure } from '@/lib/clientEvents';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import type { TextConfig } from './ConfigStep';
 import type { Recipient } from './StudentsStep';
@@ -434,6 +435,7 @@ export default function PreviewStep({
         return;
       }
       setTestStatus({ phase: 'success' });
+      trackEvent('test_email_sent');
     } catch (err) {
       setTestStatus({
         phase: 'error',
@@ -904,6 +906,14 @@ function SuccessPanel({
             es: 'Enviar el mismo certificado a otros destinatarios',
           })}
         </button>
+        {loggedIn && (
+          <Link
+            href={localizePath('/dashboard', locale)}
+            className="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-center text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+          >
+            {t({ en: 'See it in my dashboard', es: 'Verlo en mi panel' })}
+          </Link>
+        )}
         <button
           type="button"
           onClick={onResetAll}

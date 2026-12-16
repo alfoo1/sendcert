@@ -11,7 +11,15 @@ export async function getLoggedInUser(): Promise<{ id: string; email: string | n
     const cookieStore = cookies();
     const supabase = createServerSupabaseClient({
       getAll: () => cookieStore.getAll(),
-      setAll: () => {},
+      // Keeps the renewed session when the old one had expired. Only route
+      // handlers may set cookies; in pages the middleware already did it.
+      setAll: (toSet) => {
+        try {
+          for (const c of toSet) cookieStore.set({ name: c.name, value: c.value, ...c.options });
+        } catch {
+          // Rendering a page: cookies are read-only there.
+        }
+      },
     });
     const {
       data: { user },

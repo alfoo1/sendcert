@@ -10,7 +10,7 @@ export const PRIVACY_COPY = {
   },
 };
 
-const UPDATED = { en: 'Last updated: December 15, 2026', es: 'Última actualización: 15 de diciembre de 2026' };
+const UPDATED = { en: 'Last updated: December 16, 2026', es: 'Última actualización: 16 de diciembre de 2026' };
 
 /** /privacy and /es/privacidad. Keep both languages in sync. */
 export default function PrivacyPage({ locale }: { locale: Locale }) {
@@ -85,6 +85,16 @@ function PrivacyEn() {
         completed). Google Analytics uses cookies. We don&apos;t send names or email addresses to analytics tools.
       </p>
 
+      <h3>Steps of each visit</h3>
+      <p>
+        To find out where people get stuck, we also keep our own record of the main steps of a visit: opening the home
+        page, the sign-in page, the dashboard or the editor, which step of the editor you reached, how many recipients
+        you added and whether you sent. It has a random visit number that changes after 30 minutes without activity,
+        the type of browser and device and, if you are signed in, your account. It never includes what you write, your
+        recipients&apos; names or email addresses, or your IP address. If your browser sends a &quot;Do Not Track&quot;
+        or Global Privacy Control signal, we don&apos;t record these steps.
+      </p>
+
       <h3>Error logs</h3>
       <p>
         When something fails, for example a sign-in link or an email delivery, we record technical details (the page,
@@ -118,7 +128,7 @@ function PrivacyEn() {
       <ul>
         <li>AI assistant drafts: 24 hours.</li>
         <li>The design in progress in your account: until you start over or ask us to delete it.</li>
-        <li>Error logs: 90 days.</li>
+        <li>Error logs and the steps of each visit: 90 days.</li>
         <li>Messages blocked as possible abuse: 30 days.</li>
         <li>Verification records: as long as the certificate should remain verifiable, or until removal is requested.</li>
         <li>Accounts and their send history: until you ask us to delete them.</li>
@@ -211,6 +221,16 @@ function PrivacyEs() {
         completados). Google Analytics usa cookies. No enviamos nombres ni correos a las herramientas de analítica.
       </p>
 
+      <h3>Pasos de cada visita</h3>
+      <p>
+        Para saber dónde se traban las personas, también guardamos un registro propio de los pasos principales de una
+        visita: si abriste la página de inicio, la de inicio de sesión, el panel o el editor, a qué paso del editor
+        llegaste, cuántos destinatarios agregaste y si enviaste. Lleva un número de visita al azar que cambia después
+        de 30 minutos sin actividad, el tipo de navegador y dispositivo y, si iniciaste sesión, tu cuenta. Nunca
+        incluye lo que escribes, los nombres ni correos de tus destinatarios, ni tu dirección IP. Si tu navegador envía
+        la señal &quot;Do Not Track&quot; o Global Privacy Control, no registramos estos pasos.
+      </p>
+
       <h3>Registros de errores</h3>
       <p>
         Cuando algo falla, por ejemplo un enlace de acceso o el envío de un correo, registramos datos técnicos (la
@@ -247,7 +267,7 @@ function PrivacyEs() {
       <ul>
         <li>Borradores de asistentes de IA: 24 horas.</li>
         <li>El diseño en curso de tu cuenta: hasta que empieces de cero o nos pidas eliminarlo.</li>
-        <li>Registros de errores: 90 días.</li>
+        <li>Registros de errores y los pasos de cada visita: 90 días.</li>
         <li>Mensajes bloqueados por posible abuso: 30 días.</li>
         <li>
           Registros de verificación: mientras el certificado deba poder verificarse, o hasta que se pida eliminarlo.

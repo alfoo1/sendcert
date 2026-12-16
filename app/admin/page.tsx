@@ -8,7 +8,8 @@ import {
 } from '@/lib/supabase';
 import { PRESET_TEMPLATES } from '@/lib/templates';
 import DailyBarChart, { type DailyPoint } from '@/components/admin/DailyBarChart';
-import { recentEvents, type EventRow } from '@/lib/events';
+import { buildJourneys, journeyFunnel, journeyOutcome, type ActivityRow, type Journey } from '@/lib/activity';
+import { recentActivity, recentEvents, type EventRow } from '@/lib/events';
 import { recentBlockedSends, type BlockedSendRow } from '@/lib/abuseGuard';
 
 export const dynamic = 'force-dynamic';
@@ -93,7 +94,7 @@ async function loadData() {
   const supabase = createServiceSupabaseClient();
   const since = new Date(Date.now() - 365 * DAY_MS).toISOString();
   const since30 = new Date(Date.now() - 30 * DAY_MS).toISOString();
-  const [logs, users, feedback, waitlist, certs, certs30, shares, events, blocked] = await Promise.all([
+  const [logs, users, feedback, waitlist, certs, certs30, shares, events, blocked, activity] = await Promise.all([
     supabase
       .from('send_log')
       .select('created_at, user_id, ip_hash, recipients, sent, failed, template')
@@ -128,6 +129,7 @@ async function loadData() {
     recentEvents(new Date(Date.now() - 7 * DAY_MS), 1000),
     // Empty until migration 0011 runs.
     recentBlockedSends(100),
+    recentActivity(new Date(Date.now() - 7 * DAY_MS)),
   ]);
   const error =
     logs.error ?? users.error ?? feedback.error ?? waitlist.error ?? certs.error ?? certs30.error;
@@ -143,6 +145,7 @@ async function loadData() {
     shares30: (shares.error ? [] : shares.data ?? []) as { kind: string; source: string | null }[],
     events: events as EventRow[],
     blocked: blocked as BlockedSendRow[],
+    activity: activity as ActivityRow[],
   };
 }
 
@@ -239,6 +242,8 @@ export default async function AdminPage() {
           note={`${data.feedback.length} rating${data.feedback.length === 1 ? '' : 's'}`}
         />
       </section>
+
+      <JourneysSection journeys={buildJourneys(data.activity)} emails={emailById} />
 
       <ProblemsSection events={data.events} />
 
@@ -479,6 +484,87 @@ function ProblemsSection({ events }: { events: EventRow[] }) {
               {e.message && <p className="mt-1 break-words text-gray-600">{e.message}</p>}
             </li>
           ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function duration(from: string, to: string): string {
+  const minutes = Math.round((Date.parse(to) - Date.parse(from)) / 60_000);
+  return minutes < 1 ? 'under a minute' : minutes === 1 ? '1 minute' : `${minutes} minutes`;
+}
+
+/** What each visit did, step by step, in the last 7 days (lib/activity.ts). */
+function JourneysSection({ journeys, emails }: { journeys: Journey[]; emails: Map<string, string> }) {
+  const funnel = journeyFunnel(journeys);
+  const most = Math.max(1, ...funnel.map((f) => f.visits));
+  // Visits that only saw the home page say nothing about where people get stuck.
+  const listed = journeys.filter((j) => j.maxStep > 0 || j.signedIn || j.linksRequested > 0 || j.problems > 0);
+  return (
+    <section className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
+      <h2 className="font-semibold text-gray-900">What people do, last 7 days</h2>
+      <p className="text-xs text-gray-500">
+        One row per visit: how far it got and every step it took. Amber ones got stuck. Guests are anonymous; people
+        whose browser asks not to be tracked don&apos;t appear.
+      </p>
+      <ul className="mt-4 space-y-1.5 text-sm">
+        {funnel.map((f) => (
+          <li key={f.label} className="grid grid-cols-[9rem_1fr] items-center gap-3">
+            <span className="text-gray-700">{f.label}</span>
+            <span className="flex items-center gap-2">
+              <span
+                className="h-4 rounded-r bg-brand-600"
+                style={{ width: `${(f.visits / most) * 100}%`, minWidth: f.visits ? 4 : 0, maxWidth: 'calc(100% - 3rem)' }}
+              />
+              <span className="tabular-nums text-gray-600">{f.visits}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {listed.length === 0 ? (
+        <p className="mt-4 text-sm text-gray-500">No visits recorded yet.</p>
+      ) : (
+        <ul className="mt-5 divide-y divide-gray-100 border-t border-gray-100 text-sm">
+          {listed.slice(0, 60).map((j) => {
+            const outcome = journeyOutcome(j);
+            return (
+              <li key={j.key}>
+                <details className="py-2">
+                  <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-medium text-gray-900">
+                      {j.userId ? emails.get(j.userId) ?? 'Deleted account' : 'Guest'}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-xs font-medium ${
+                        j.sent > 0
+                          ? 'bg-green-50 text-green-700'
+                          : outcome.stuck
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {outcome.text}
+                    </span>
+                    <span className="ml-auto text-xs text-gray-500">
+                      {formatDateTime(j.startedAt)} · {duration(j.startedAt, j.endedAt)}
+                      {j.device ? ` · ${j.device}` : ''}
+                    </span>
+                  </summary>
+                  <ol className="mt-2 space-y-1 border-l-2 border-gray-100 pl-4 text-gray-600">
+                    {j.events.map((e, i) => (
+                      <li key={i} className={e.problem ? 'text-red-700' : undefined}>
+                        <span className="mr-2 text-xs tabular-nums text-gray-400">
+                          {new Date(e.at).toLocaleTimeString('en-GB', { timeZone: TZ })}
+                        </span>
+                        {e.text}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

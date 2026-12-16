@@ -37,7 +37,7 @@ export default async function SendView({ locale, batchId }: { locale: Locale; ba
   }
 
   return (
-    <AccountShell locale={locale} enPath="/dashboard">
+    <AccountShell locale={locale} enPath="/dashboard" email={user.email ?? ''}>
       <Link href={localizePath('/dashboard', locale)} className="text-sm text-gray-500 hover:text-gray-900">
         ← {t('All sends', 'Todos los envíos')}
       </Link>

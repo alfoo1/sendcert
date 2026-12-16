@@ -478,11 +478,20 @@ function Wizard({ locale }: { locale: Locale }) {
   // For usage stats: did they upload their own design or use one of ours?
   const templateKind = templateDataUrl ? 'custom' : (templateId ?? 'unknown');
 
+  const homePath = localizePath(session?.loggedIn ? '/dashboard' : '/', locale);
+  // The recipient list is never stored: leaving this page would lose it.
+  const leaveInNewTab = recipients.length > 0 ? '_blank' : undefined;
+
   return (
     <>
       <header className="border-b border-gray-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-6 py-4">
-          <Link href={localizePath('/', locale)} className="flex items-center gap-2 text-xl font-bold">
+          {/* Signed in, home is the dashboard. */}
+          <Link
+            href={homePath}
+            target={leaveInNewTab}
+            className="flex items-center gap-2 text-xl font-bold"
+          >
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
               S
             </span>
@@ -495,23 +504,27 @@ function Wizard({ locale }: { locale: Locale }) {
               🔒 {t('Recipient emails are never published', 'Nunca publicamos los correos de tus destinatarios')}
             </span>
             <LanguageSwitcher locale={locale} enPath="/app" className="text-xs" />
-            {/* Account links open in a new tab: leaving the wizard would lose
-                the recipient list, which is never stored. */}
-            {session && (
+            {/* Signing in opens a new tab, so the work here is never lost. */}
+            {session && !session.loggedIn && (
               <a
-                href={localizePath(session.loggedIn ? '/dashboard' : '/login', locale)}
+                href={localizePath('/login', locale)}
                 target="_blank"
                 rel="noopener"
                 className="text-xs font-medium text-brand-700 transition-colors hover:text-brand-900"
               >
-                {session.loggedIn ? t('My dashboard', 'Mi panel') : t('Sign in', 'Iniciar sesión')}
+                {t('Sign in', 'Iniciar sesión')}
               </a>
             )}
             <Link
-              href={localizePath('/', locale)}
-              className="text-xs text-gray-400 transition-colors hover:text-gray-600"
+              href={homePath}
+              target={leaveInNewTab}
+              className={
+                session?.loggedIn
+                  ? 'whitespace-nowrap rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50'
+                  : 'text-xs text-gray-400 transition-colors hover:text-gray-600'
+              }
             >
-              ← {t('Home', 'Inicio')}
+              {session?.loggedIn ? t('My dashboard', 'Mi panel') : `← ${t('Home', 'Inicio')}`}
             </Link>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import HeaderActions from '@/components/HeaderActions';
 import { LocaleProvider } from '@/components/i18n/LocaleProvider';
 import LanguageSwitcher from '@/components/i18n/LanguageSwitcher';
 import { LegalLinks } from '@/components/pages/DocShell';
@@ -183,17 +184,12 @@ export default function FaqPage({ locale }: { locale: Locale }) {
             </span>
             SendCert
           </Link>
-          <nav className="flex items-center gap-6 text-sm">
+          <nav className="flex items-center gap-4 text-sm sm:gap-6">
             <Link href={localizePath('/blog', locale)} className="text-gray-600 hover:text-gray-900">
               Blog
             </Link>
             <LanguageSwitcher locale={locale} enPath="/faq" className="hidden sm:inline" />
-            <Link
-              href={localizePath('/app', locale)}
-              className="rounded-lg bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700"
-            >
-              {tx(locale, { en: 'Open app', es: 'Abrir app' })}
-            </Link>
+            <HeaderActions locale={locale} />
           </nav>
         </div>
       </header>
