@@ -159,8 +159,8 @@ export default function AccountOffer({
           </p>
           <p className="mt-0.5">
             {t(
-              `Right now your design is saved only in this browser. With an account you can continue it on any device, see the history of every send, resend or fix a certificate, and send up to ${session.userLimit} certificates a month (guests: ${session.guestLimit}).`,
-              `Ahora tu diseño se guarda solo en este navegador. Con una cuenta puedes seguirlo desde cualquier dispositivo, ver el historial de cada envío, reenviar o corregir un certificado y enviar hasta ${session.userLimit} certificados por mes (sin cuenta: ${session.guestLimit}).`,
+              `Right now your design is saved only in this browser. With an account you can see the history of every send, reuse its design, resend or fix a certificate, and send up to ${session.userLimit} certificates a month (guests: ${session.guestLimit}).`,
+              `Ahora tu diseño se guarda solo en este navegador. Con una cuenta puedes ver el historial de cada envío, reutilizar su diseño, reenviar o corregir un certificado y enviar hasta ${session.userLimit} certificados por mes (sin cuenta: ${session.guestLimit}).`,
             )}
           </p>
           <p className="mt-1 text-xs text-gray-500">
