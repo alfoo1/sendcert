@@ -28,8 +28,6 @@ const ES_SLUGS: Record<string, string> = {
   '/privacy': '/privacidad',
   '/terms': '/terminos',
   '/dashboard': '/panel',
-  '/events': '/eventos',
-  '/events/new': '/eventos/nuevo',
 };
 
 /**
@@ -40,7 +38,7 @@ export function localizePath(enPath: string, locale: Locale): string {
   if (locale === 'en') return enPath;
   if (enPath === '/') return '/es';
   if (ES_SLUGS[enPath]) return `/es${ES_SLUGS[enPath]}`;
-  // Sub-paths of a translated section keep their tail: /events/<id> → /es/eventos/<id>.
+  // Sub-paths of a translated section keep their tail: /dashboard/<x> → /es/panel/<x>.
   const prefix = Object.keys(ES_SLUGS)
     .filter((key) => enPath.startsWith(`${key}/`))
     .sort((a, b) => b.length - a.length)[0];

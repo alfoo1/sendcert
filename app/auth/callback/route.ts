@@ -5,7 +5,9 @@ import {
   createServerSupabaseClient,
   isSupabaseConfigured,
 } from '@/lib/supabase';
+import { deviceFrom } from '@/lib/activity';
 import { logEvent } from '@/lib/events';
+import { safeNextPath } from '@/lib/nextPath';
 import { isTrustedPreviewHost } from '@/lib/siteUrl';
 
 export const runtime = 'nodejs';
@@ -19,7 +21,7 @@ const OTP_TYPES: EmailOtpType[] = ['email', 'magiclink', 'signup', 'invite', 're
  */
 function resolveNext(raw: string | null, host: string, depth = 0): string {
   if (!raw) return '/dashboard';
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  if (raw.startsWith('/')) return safeNextPath(raw) ?? '/dashboard';
   try {
     const url = new URL(raw);
     const sameSite = url.host === host || url.host.replace(/^www\./, '') === host.replace(/^www\./, '');
@@ -27,7 +29,7 @@ function resolveNext(raw: string | null, host: string, depth = 0): string {
     if (url.pathname === '/auth/callback' && depth === 0) {
       return resolveNext(url.searchParams.get('next'), host, 1);
     }
-    return `${url.pathname}${url.search}`;
+    return safeNextPath(`${url.pathname}${url.search}`) ?? '/dashboard';
   } catch {
     return '/dashboard';
   }
@@ -77,13 +79,16 @@ export async function GET(req: NextRequest) {
   const typeParam = url.searchParams.get('type');
   const code = url.searchParams.get('code');
   const flow = tokenHash ? 'token_hash' : code ? 'pkce' : 'none';
+  // Compared with the device that asked for the link, tells a person from an
+  // email filter that opens links by itself.
+  const device = deviceFrom(req.headers.get('user-agent'));
 
   const fail = async (reason: string, message: string) => {
     await logEvent('auth.callback_failed', {
       level: 'error',
       message,
       path: '/auth/callback',
-      detail: { flow, reason },
+      detail: { flow, reason, device },
     });
     const target = new URL(loginPath, url);
     target.searchParams.set('error', reason);
@@ -125,6 +130,6 @@ export async function GET(req: NextRequest) {
     userId = data.user?.id ?? null;
   }
 
-  await logEvent('auth.signed_in', { level: 'info', path: '/auth/callback', detail: { flow }, userId });
+  await logEvent('auth.signed_in', { level: 'info', path: '/auth/callback', detail: { flow, device }, userId });
   return NextResponse.redirect(new URL(next, url));
 }

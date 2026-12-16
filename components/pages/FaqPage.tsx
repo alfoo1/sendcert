@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import HeaderActions from '@/components/HeaderActions';
 import { LocaleProvider } from '@/components/i18n/LocaleProvider';
 import LanguageSwitcher from '@/components/i18n/LanguageSwitcher';
 import { LegalLinks } from '@/components/pages/DocShell';
@@ -42,8 +43,8 @@ const FAQS: { question: Tx; answer: Tx }[] = [
       es: '¿Qué formatos de archivo se aceptan para las plantillas?',
     },
     answer: {
-      en: 'You can upload your own template as a JPG or PNG image. SVG is also supported via the built-in template designs. PDFs are not accepted as the source template — export to PNG or JPG first. For best print quality we recommend uploading at 1200 × 900 pixels or larger so the generated PDF stays sharp when recipients print their certificate.',
-      es: 'Puedes subir tu propia plantilla como imagen JPG o PNG. Los diseños incluidos también usan SVG. No se aceptan archivos PDF como plantilla de origen, así que primero expórtala a PNG o JPG. Para la mejor calidad de impresión, te recomendamos subirla en 1200 × 900 píxeles o más, así el PDF generado se ve nítido cuando tus destinatarios imprimen su certificado.',
+      en: 'You can upload your own template as a JPG, PNG or PDF file. From a PDF we use the first page. For best print quality we recommend images of 1200 × 900 pixels or larger, so the generated certificate stays sharp when recipients print it.',
+      es: 'Puedes subir tu propia plantilla en JPG, PNG o PDF. De un PDF usamos la primera página. Para la mejor calidad de impresión, te recomendamos imágenes de 1200 × 900 píxeles o más, así el certificado se ve nítido cuando tus destinatarios lo imprimen.',
     },
   },
   {
@@ -52,8 +53,8 @@ const FAQS: { question: Tx; answer: Tx }[] = [
       es: '¿Puedo subir mi propio diseño de certificado?',
     },
     answer: {
-      en: 'Yes. Design your certificate in Canva, Figma, Photoshop, or any tool that exports to JPG or PNG, then upload it in step 1 of the wizard. Leave visible blank space where the recipient name should land — you can then drag the name to the correct position on the live preview. If you prefer, pick one of six professionally designed templates and customize every text, color and logo without any outside design work.',
-      es: 'Sí. Diseña tu certificado en Canva, Figma, Photoshop o cualquier herramienta que exporte a JPG o PNG, y súbelo en el paso 1 del asistente. Deja un espacio en blanco visible donde debe ir el nombre de cada persona: después puedes arrastrar el nombre a la posición correcta en la vista previa. Si prefieres, elige una de las seis plantillas con diseño profesional y personaliza cada texto, el color y el logo sin tener que diseñar nada por tu cuenta.',
+      en: 'Yes. Design your certificate in Canva, Figma, Photoshop, or any tool that exports to JPG, PNG or PDF, then upload it in step 1 of the wizard. Leave visible blank space where the recipient name should land — you can then drag the name to the correct position on the live preview. If you prefer, pick one of six professionally designed templates and customize every text, color and logo without any outside design work.',
+      es: 'Sí. Diseña tu certificado en Canva, Figma, Photoshop o cualquier herramienta que exporte a JPG, PNG o PDF, y súbelo en el paso 1 del asistente. Deja un espacio en blanco visible donde debe ir el nombre de cada persona: después puedes arrastrar el nombre a la posición correcta en la vista previa. Si prefieres, elige una de las seis plantillas con diseño profesional y personaliza cada texto, el color y el logo sin tener que diseñar nada por tu cuenta.',
     },
   },
   {
@@ -183,17 +184,12 @@ export default function FaqPage({ locale }: { locale: Locale }) {
             </span>
             SendCert
           </Link>
-          <nav className="flex items-center gap-6 text-sm">
+          <nav className="flex items-center gap-4 text-sm sm:gap-6">
             <Link href={localizePath('/blog', locale)} className="text-gray-600 hover:text-gray-900">
               Blog
             </Link>
             <LanguageSwitcher locale={locale} enPath="/faq" className="hidden sm:inline" />
-            <Link
-              href={localizePath('/app', locale)}
-              className="rounded-lg bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700"
-            >
-              {tx(locale, { en: 'Open app', es: 'Abrir app' })}
-            </Link>
+            <HeaderActions locale={locale} />
           </nav>
         </div>
       </header>

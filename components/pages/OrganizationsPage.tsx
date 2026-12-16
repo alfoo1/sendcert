@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import HeaderActions from '@/components/HeaderActions';
 import { sans } from '@/components/landing/fonts';
 import { LocaleProvider } from '@/components/i18n/LocaleProvider';
 import LanguageSwitcher from '@/components/i18n/LanguageSwitcher';
@@ -135,8 +136,8 @@ const FAQ: { q: Tx; a: Tx }[] = [
       es: '¿Podemos usar nuestro propio diseño de certificado?',
     },
     a: {
-      en: 'Yes. Upload a PNG or JPG of your design and position the recipient’s name on it, or start from one of the built-in templates and add your logo and colors.',
-      es: 'Sí. Sube un PNG o JPG de tu diseño y ubica el nombre del destinatario sobre él, o empieza con una de las plantillas incluidas y agrega tu logo y tus colores.',
+      en: 'Yes. Upload a PNG, JPG or PDF of your design and position the recipient’s name on it, or start from one of the built-in templates and add your logo and colors.',
+      es: 'Sí. Sube un PNG, JPG o PDF de tu diseño y ubica el nombre del destinatario sobre él, o empieza con una de las plantillas incluidas y agrega tu logo y tus colores.',
     },
   },
   {
@@ -182,7 +183,7 @@ export default function OrganizationsPage({ locale }: { locale: Locale }) {
               </span>
               SendCert
             </Link>
-            <nav className="flex items-center gap-5 text-sm">
+            <nav className="flex items-center gap-4 text-sm sm:gap-5">
               <Link
                 href={href('/faq')}
                 className={`hidden text-gray-600 hover:text-gray-900 ${es ? 'md:inline' : 'sm:inline'}`}
@@ -193,12 +194,7 @@ export default function OrganizationsPage({ locale }: { locale: Locale }) {
                 {t({ en: 'Contact', es: 'Contacto' })}
               </a>
               <LanguageSwitcher locale={locale} enPath="/for-organizations" className="hidden sm:inline" />
-              <Link
-                href={href('/app')}
-                className="rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-700"
-              >
-                {t({ en: 'Open app', es: 'Abrir app' })}
-              </Link>
+              <HeaderActions locale={locale} signInOnMobile />
             </nav>
           </div>
         </header>

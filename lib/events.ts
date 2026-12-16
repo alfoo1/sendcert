@@ -1,8 +1,10 @@
+import { STEP_PREFIX, buildJourneys, journeyFunnel, journeyOutcome, type ActivityRow } from '@/lib/activity';
 import { createServiceSupabaseClient, isSupabaseServiceConfigured } from '@/lib/supabase';
 
 // Server-side event log (table app_events, migration 0008). Records what goes
-// wrong for users, plus the sign-in funnel, so problems show up in /admin and
-// in the owner's daily email. Never store names, emails or IP addresses here.
+// wrong for users, the sign-in funnel and the steps of each visit
+// (lib/activity.ts), so they show up in /admin and in the owner's daily email.
+// Never store names, emails or IP addresses here.
 
 export type EventLevel = 'error' | 'warn' | 'info';
 
@@ -69,17 +71,40 @@ export type EventRow = {
   detail: Record<string, unknown> | null;
 };
 
-/** Events since a date, newest first (for /admin and the daily digest). */
+/** Problems and sign-ins since a date, newest first (for /admin and the daily digest). */
 export async function recentEvents(since: Date, limit = 500): Promise<EventRow[]> {
   if (!isSupabaseServiceConfigured()) return [];
   const { data, error } = await createServiceSupabaseClient()
     .from('app_events')
     .select('created_at, level, kind, message, path, detail')
     .gte('created_at', since.toISOString())
+    .not('kind', 'like', `${STEP_PREFIX}%`)
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) return [];
   return (data ?? []) as EventRow[];
+}
+
+/** Everything recorded since a date, to rebuild the visits (lib/activity.ts). */
+export async function recentActivity(since: Date, max = 10_000): Promise<ActivityRow[]> {
+  if (!isSupabaseServiceConfigured()) return [];
+  const supabase = createServiceSupabaseClient();
+  const rows: ActivityRow[] = [];
+  // The API returns at most 1,000 rows per request. Newest first, so hitting
+  // `max` drops the oldest visits.
+  for (let from = 0; from < max; from += 1000) {
+    const { data, error } = await supabase
+      .from('app_events')
+      .select('created_at, kind, message, detail, user_id')
+      .gte('created_at', since.toISOString())
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, from + 999);
+    if (error) break;
+    rows.push(...((data ?? []) as ActivityRow[]));
+    if (!data || data.length < 1000) break;
+  }
+  return rows;
 }
 
 /** Deletes events older than `days` (called by the daily cron). */
@@ -94,20 +119,32 @@ export async function deleteOldEvents(days = 90): Promise<void> {
  * Plain-text summary of the last day's problems and sign-in activity for the
  * owner's daily email. Returns null when there is nothing worth sending.
  */
-export function buildDigest(events: EventRow[]): { subject: string; body: string } | null {
+export function buildDigest(events: EventRow[], activity: ActivityRow[] = []): { subject: string; body: string } | null {
   const problems = events.filter((e) => e.level !== 'info');
   const count = (kind: string) => events.filter((e) => e.kind === kind).length;
   const linkRequested = count('auth.link_requested');
   const signedIn = count('auth.signed_in');
   const loginFailed = count('auth.callback_failed') + count('auth.link_request_failed');
   const limitHits = count('send.limit_reached');
-  if (problems.length === 0 && linkRequested === 0 && signedIn === 0) return null;
+  const journeys = buildJourneys(activity);
+  const funnel = journeyFunnel(journeys);
+  const started = funnel[0].visits > 0;
+  if (problems.length === 0 && linkRequested === 0 && signedIn === 0 && !started) return null;
 
   const lines: string[] = [];
   lines.push('SendCert, last 24 hours');
   lines.push('');
   lines.push(`Sign-in: ${linkRequested} links requested, ${signedIn} sign-ins, ${loginFailed} failures.`);
   if (limitHits) lines.push(`Monthly limit reached: ${limitHits} times.`);
+  if (started) {
+    lines.push(`Visits: ${funnel.map((f) => `${f.label.toLowerCase()} ${f.visits}`).join(' > ')}.`);
+    const stuck = new Map<string, number>();
+    for (const j of journeys) {
+      const outcome = journeyOutcome(j);
+      if (outcome.stuck) stuck.set(outcome.text, (stuck.get(outcome.text) ?? 0) + 1);
+    }
+    for (const [text, n] of Array.from(stuck)) lines.push(`  ${n} × ${text}`);
+  }
   lines.push('');
 
   const realProblems = problems.filter((e) => e.kind !== 'send.limit_reached');

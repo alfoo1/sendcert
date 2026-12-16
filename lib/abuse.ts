@@ -1,5 +1,5 @@
 // Abuse filter for the text people write into emails we send from our own
-// domain (certificate emails, test emails, event invites).
+// domain (certificate emails, test emails).
 //
 // Background: on 2026-11-27 SendCert was used as a guest to send phishing
 // ("Dear Poshmark Member ... one-time profile verification ... link"), with

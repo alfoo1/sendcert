@@ -9,12 +9,16 @@ export const runtime = 'nodejs';
 
 /**
  * Signs the current user out by clearing the Supabase session cookie, then
- * redirects to the landing. Safe to call when not signed in (no-op).
+ * redirects to the landing in their language. Safe to call when not signed in
+ * (no-op). 303 so the browser follows with a GET: the default 307 repeats the
+ * POST against the landing, which answers 405.
  */
 export async function POST(req: NextRequest) {
   const url = new URL(req.url);
+  const spanish = url.searchParams.get('lang') === 'es';
+  const home = () => NextResponse.redirect(new URL(spanish ? '/es' : '/', url), 303);
   if (!isSupabaseConfigured()) {
-    return NextResponse.redirect(new URL('/', url));
+    return home();
   }
   const cookieStore = cookies();
   const supabase = createServerSupabaseClient({
@@ -26,5 +30,5 @@ export async function POST(req: NextRequest) {
     },
   });
   await supabase.auth.signOut();
-  return NextResponse.redirect(new URL('/', url));
+  return home();
 }

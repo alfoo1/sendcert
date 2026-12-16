@@ -104,6 +104,20 @@ export async function getSends(userId: string): Promise<SendSummary[]> {
   return Array.from(groups.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export type DraftSummary = { locale: Locale; savedAt: string };
+
+/** The design in progress saved in the account, if any (latest of the two languages). */
+export async function getDraftSummary(userId: string): Promise<DraftSummary | null> {
+  const { data } = await createServiceSupabaseClient()
+    .from('design_drafts')
+    .select('locale, saved_at')
+    .eq('user_id', userId)
+    .order('saved_at', { ascending: false })
+    .limit(1);
+  const row = data?.[0];
+  return row && isLocale(row.locale) ? { locale: row.locale, savedAt: row.saved_at as string } : null;
+}
+
 /** LinkedIn "add to profile" clicks per verification id. */
 async function linkedInAdds(verifyIds: string[]): Promise<Set<string>> {
   const added = new Set<string>();

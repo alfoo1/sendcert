@@ -8,7 +8,7 @@ import {
   createBrowserSupabaseClient,
   isSupabaseConfigured,
 } from '@/lib/supabase';
-import { reportEvent } from '@/lib/clientEvents';
+import { reportEvent, reportStep } from '@/lib/clientEvents';
 
 // Reasons the callback sends back as ?error= (see app/auth/callback/route.ts).
 const CALLBACK_ERRORS: Record<string, { en: string; es: string }> = {
@@ -37,15 +37,18 @@ function requestErrorMessage(message: string, locale: Locale): string {
   return message;
 }
 
-// Magic-link only — no passwords. The button always disables itself after a
-// single submit so a curious user can't spam OTPs.
+// Supabase sends at most one link per minute to the same address.
+const RESEND_SECONDS = 60;
+
+// Magic-link only, no passwords. After sending, the page offers to send it again
+// (once the minute is over) or to fix the address, so nobody has to start over.
 export default function LoginPage({ locale = 'en' }: { locale?: Locale }) {
   const t = (c: { en: string; es: string }) => tx(locale, c);
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<
     | { phase: 'idle' }
     | { phase: 'sending' }
-    | { phase: 'sent' }
+    | { phase: 'sent'; times: number }
     | { phase: 'error'; message: string }
   >({ phase: 'idle' });
 
@@ -55,8 +58,20 @@ export default function LoginPage({ locale = 'en' }: { locale?: Locale }) {
   const [callbackError, setCallbackError] = useState<string | null>(null);
   useEffect(() => {
     const reason = new URLSearchParams(window.location.search).get('error');
-    if (reason) setCallbackError(tx(locale, CALLBACK_ERRORS[reason] ?? CALLBACK_ERRORS.failed));
+    if (!reason) return;
+    setCallbackError(tx(locale, CALLBACK_ERRORS[reason] ?? CALLBACK_ERRORS.failed));
+    reportStep('login_error', { reason });
   }, [locale]);
+
+  // Countdown until another link can be requested.
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setWait((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+  const [resending, setResending] = useState(false);
+  const [resendError, setResendError] = useState<string | null>(null);
 
   // Surface missing Supabase config to the developer console in dev — but
   // never to the end user. A visible yellow box on the login page would be
@@ -74,10 +89,8 @@ export default function LoginPage({ locale = 'en' }: { locale?: Locale }) {
     }
   }, [supabaseConfigured]);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!email.trim()) return;
-    setStatus({ phase: 'sending' });
+  /** Asks for a link. Returns the message to show if it couldn't be sent. */
+  async function requestLink(resend: boolean): Promise<string | null> {
     try {
       const supabase = createBrowserSupabaseClient();
       const { error } = await supabase.auth.signInWithOtp({
@@ -92,14 +105,37 @@ export default function LoginPage({ locale = 'en' }: { locale?: Locale }) {
         },
       });
       if (error) throw error;
-      setCallbackError(null);
-      setStatus({ phase: 'sent' });
-      reportEvent('auth.link_requested');
+      reportEvent('auth.link_requested', undefined, { resend });
+      setWait(RESEND_SECONDS);
+      return null;
     } catch (err) {
       const message = err instanceof Error ? err.message : t({ en: 'Something went wrong.', es: 'Algo salió mal.' });
       reportEvent('auth.link_request_failed', message);
-      setStatus({ phase: 'error', message: requestErrorMessage(message, locale) });
+      return requestErrorMessage(message, locale);
     }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!email.trim()) return;
+    setStatus({ phase: 'sending' });
+    const error = await requestLink(false);
+    if (error) {
+      setStatus({ phase: 'error', message: error });
+      return;
+    }
+    setCallbackError(null);
+    setResendError(null);
+    setStatus({ phase: 'sent', times: 1 });
+  }
+
+  async function handleResend() {
+    setResending(true);
+    setResendError(null);
+    const error = await requestLink(true);
+    setResending(false);
+    if (error) setResendError(error);
+    else setStatus((s) => ({ phase: 'sent', times: s.phase === 'sent' ? s.times + 1 : 1 }));
   }
 
   return (
@@ -134,7 +170,11 @@ export default function LoginPage({ locale = 'en' }: { locale?: Locale }) {
 
         {status.phase === 'sent' ? (
           <div className="mt-6 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-900">
-            <p className="font-semibold">{t({ en: 'Check your email', es: 'Revisa tu correo' })}</p>
+            <p role="status" className="font-semibold">
+              {status.times > 1
+                ? t({ en: 'We sent you a new link', es: 'Te enviamos un enlace nuevo' })
+                : t({ en: 'Check your email', es: 'Revisa tu correo' })}
+            </p>
             <p className="mt-1">
               {t({ en: 'We just sent a login link to', es: 'Te enviamos un enlace de acceso a' })}{' '}
               <strong>{email}</strong>.{' '}
@@ -148,7 +188,31 @@ export default function LoginPage({ locale = 'en' }: { locale?: Locale }) {
                 en: "Can't find it? Check your spam folder. The link works once and expires in an hour.",
                 es: '¿No lo encuentras? Revisa la carpeta de spam. El enlace sirve una sola vez y vence en una hora.',
               })}
+              {status.times > 1 &&
+                ` ${t({ en: 'Use the latest one: the previous links no longer work.', es: 'Usa el último: los anteriores ya no funcionan.' })}`}
             </p>
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-green-200 pt-3 text-xs font-medium">
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={wait > 0 || resending}
+                className="underline hover:text-green-950 disabled:cursor-default disabled:no-underline disabled:opacity-70"
+              >
+                {resending
+                  ? t({ en: 'Sending…', es: 'Enviando…' })
+                  : wait > 0
+                    ? t({ en: `Send it again in ${wait} s`, es: `Enviar de nuevo en ${wait} s` })
+                    : t({ en: 'Send it again', es: 'Enviar de nuevo' })}
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatus({ phase: 'idle' })}
+                className="underline hover:text-green-950"
+              >
+                {t({ en: 'Use another email', es: 'Usar otro correo' })}
+              </button>
+            </div>
+            {resendError && <p className="mt-2 text-xs text-red-700">{resendError}</p>}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-6 space-y-3">

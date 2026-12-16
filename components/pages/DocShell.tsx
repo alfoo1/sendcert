@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import HeaderActions from '@/components/HeaderActions';
 import LanguageSwitcher from '@/components/i18n/LanguageSwitcher';
 import { LocaleProvider } from '@/components/i18n/LocaleProvider';
 import { localizePath, tx, type Locale } from '@/lib/i18n';
@@ -41,14 +42,9 @@ export default function DocShell({
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">S</span>
             SendCert
           </Link>
-          <nav className="flex items-center gap-6 text-sm">
+          <nav className="flex items-center gap-4 text-sm sm:gap-6">
             <LanguageSwitcher locale={locale} enPath={enPath} />
-            <Link
-              href={localizePath('/app', locale)}
-              className="rounded-lg bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700"
-            >
-              {tx(locale, { en: 'Open app', es: 'Abrir app' })}
-            </Link>
+            <HeaderActions locale={locale} />
           </nav>
         </div>
       </header>

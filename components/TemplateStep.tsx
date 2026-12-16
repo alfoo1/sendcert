@@ -1,11 +1,11 @@
 'use client';
 
-import Link from 'next/link';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
+import { PdfTemplateError, isPdfFile, pdfFirstPageToImage } from '@/lib/pdfTemplate';
+import { fitTemplateImage } from '@/lib/templateImage';
 import { PRESET_TEMPLATES, presetDescription, presetName } from '@/lib/templates';
 import { useLocale, useTx } from '@/components/i18n/LocaleProvider';
-import { localizePath } from '@/lib/i18n';
 import { TemplateThumbnail } from './CertificateRenderer';
 import { trackEvent } from './Analytics';
 
@@ -18,32 +18,111 @@ type Props = {
   }) => void;
 };
 
-// Step 1: pick a built-in design (most people) or upload your own image.
+// Step 1: pick a built-in design (most people) or upload your own (image or PDF).
 export default function TemplateStep({ templateDataUrl, templateId, onTemplateChange }: Props) {
   const locale = useLocale();
   const t = useTx();
+  const [converting, setConverting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pdfPages, setPdfPages] = useState(1);
+
+  const describePdfProblem = useCallback(
+    (err: unknown): string => {
+      const kind = err instanceof PdfTemplateError ? err.problem : 'unreadable';
+      if (kind === 'password') {
+        return t({
+          en: 'This PDF is password-protected. Remove the password, or export the design as PNG or JPG.',
+          es: 'Este PDF tiene contraseña. Quítasela o exporta el diseño como PNG o JPG.',
+        });
+      }
+      if (kind === 'too_large') {
+        return t({
+          en: 'This PDF is over 25 MB. Export a lighter version, or a PNG or JPG.',
+          es: 'Este PDF pesa más de 25 MB. Exporta una versión más liviana, o un PNG o JPG.',
+        });
+      }
+      return t({
+        en: "We couldn't read this PDF. Export it again, or upload the design as PNG or JPG.",
+        es: 'No pudimos leer este PDF. Expórtalo de nuevo o sube el diseño como PNG o JPG.',
+      });
+    },
+    [t],
+  );
+
   // Keep the upload client-side as a data URL; it only goes to the server
   // when a PDF is generated.
   const onDrop = useCallback(
-    (acceptedFiles: File[]) => {
+    async (acceptedFiles: File[]) => {
       const file = acceptedFiles[0];
       if (!file) return;
+      setProblem(null);
+      setPdfPages(1);
+
+      if (isPdfFile(file)) {
+        setConverting(true);
+        try {
+          const { dataUrl, pages } = await pdfFirstPageToImage(file);
+          setPdfPages(pages);
+          onTemplateChange({ templateDataUrl: dataUrl, templateId: null });
+          trackEvent('template_selected', { source: 'upload', format: 'pdf', pages });
+        } catch (err) {
+          setProblem(describePdfProblem(err));
+          trackEvent('template_upload_failed', {
+            format: 'pdf',
+            reason: err instanceof PdfTemplateError ? err.problem : 'unreadable',
+          });
+        } finally {
+          setConverting(false);
+        }
+        return;
+      }
+
       const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          onTemplateChange({ templateDataUrl: reader.result, templateId: null });
-          trackEvent('template_selected', { source: 'upload' });
+      reader.onload = async () => {
+        if (typeof reader.result !== 'string') return;
+        try {
+          onTemplateChange({ templateDataUrl: await fitTemplateImage(reader.result), templateId: null });
+          trackEvent('template_selected', { source: 'upload', format: 'image' });
+        } catch {
+          setProblem(
+            t({
+              en: "We couldn't read this image. Export it again as PNG or JPG.",
+              es: 'No pudimos leer esta imagen. Expórtala de nuevo como PNG o JPG.',
+            }),
+          );
+          trackEvent('template_upload_failed', { format: 'image', reason: 'unreadable' });
         }
       };
       reader.readAsDataURL(file);
     },
-    [onTemplateChange],
+    [onTemplateChange, describePdfProblem, t],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
-    accept: { 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'] },
+    // Without this a rejected file does nothing at all, which reads as broken.
+    onDropRejected: (rejections) => {
+      const tooMany = rejections.some((r) => r.errors.some((e) => e.code === 'too-many-files'));
+      setProblem(
+        tooMany
+          ? t({ en: 'Upload one file at a time.', es: 'Sube un solo archivo a la vez.' })
+          : t({
+              en: "That file type isn't supported. Upload a JPG, PNG or PDF.",
+              es: 'Ese tipo de archivo no se acepta. Sube un JPG, PNG o PDF.',
+            }),
+      );
+      trackEvent('template_upload_failed', {
+        format: rejections[0]?.file.name.split('.').pop()?.toLowerCase().slice(0, 8) ?? 'unknown',
+        reason: tooMany ? 'too_many' : 'type',
+      });
+    },
+    accept: {
+      'image/jpeg': ['.jpg', '.jpeg'],
+      'image/png': ['.png'],
+      'application/pdf': ['.pdf'],
+    },
     maxFiles: 1,
+    disabled: converting,
   });
 
   return (
@@ -58,21 +137,6 @@ export default function TemplateStep({ templateDataUrl, templateId, onTemplateCh
             es: 'Elige un diseño. En el siguiente paso puedes cambiar cada texto, el color y agregar tu logo.',
           })}
         </p>
-        {/* Secondary, optional action: the default flow stays "send certificates". */}
-        <Link
-          href={localizePath('/events/new', locale)}
-          className="mt-3 inline-flex flex-col rounded-lg border border-dashed border-gray-300 px-3 py-2 text-sm hover:border-brand-400 hover:bg-brand-50/40"
-        >
-          <span className="font-medium text-gray-800">
-            {t({ en: 'Send a pre-event invite →', es: 'Enviar una invitación previa al evento →' })}
-          </span>
-          <span className="text-xs text-gray-500">
-            {t({
-              en: 'Boost attendance and get people sharing before your event.',
-              es: 'Aumenta la asistencia y logra que compartan antes de tu evento.',
-            })}
-          </span>
-        </Link>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -84,6 +148,7 @@ export default function TemplateStep({ templateDataUrl, templateId, onTemplateCh
               type="button"
               aria-pressed={isSelected}
               onClick={() => {
+                setProblem(null);
                 onTemplateChange({ templateDataUrl: null, templateId: tpl.id });
                 trackEvent('template_selected', { source: 'preset', templateId: tpl.id });
               }}
@@ -148,17 +213,31 @@ export default function TemplateStep({ templateDataUrl, templateId, onTemplateCh
           <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
         </svg>
         <p className="mt-2 font-medium text-gray-900">
-          {isDragActive
-            ? t({ en: 'Drop the image here', es: 'Suelta la imagen aquí' })
-            : t({ en: 'Drag an image here or click to upload', es: 'Arrastra una imagen aquí o haz clic para subirla' })}
+          {converting
+            ? t({ en: 'Reading your PDF…', es: 'Leyendo tu PDF…' })
+            : isDragActive
+              ? t({ en: 'Drop the file here', es: 'Suelta el archivo aquí' })
+              : t({
+                  en: 'Drag an image or a PDF here, or click to upload',
+                  es: 'Arrastra una imagen o un PDF aquí, o haz clic para subirlo',
+                })}
         </p>
         <p className="mt-1 text-sm text-gray-500">
           {t({
-            en: 'JPG or PNG from Canva, Figma or any design tool. Leave space for the name.',
-            es: 'JPG o PNG de Canva, Figma o cualquier herramienta de diseño. Deja espacio para el nombre.',
+            en: 'JPG, PNG or PDF from Canva, PowerPoint, Figma or any design tool. Leave space for the name.',
+            es: 'JPG, PNG o PDF de Canva, PowerPoint, Figma o cualquier herramienta de diseño. Deja espacio para el nombre.',
           })}
         </p>
       </div>
+
+      {problem && (
+        <p
+          role="alert"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          {problem}
+        </p>
+      )}
 
       {templateDataUrl && (
         <div className="space-y-3">
@@ -168,6 +247,14 @@ export default function TemplateStep({ templateDataUrl, templateId, onTemplateCh
             </span>
             {t({ en: 'Your design is loaded — this is how it looks:', es: 'Tu diseño está cargado. Así se ve:' })}
           </div>
+          {pdfPages > 1 && (
+            <p className="text-sm text-gray-600">
+              {t({
+                en: `Your PDF has ${pdfPages} pages. We used the first one.`,
+                es: `Tu PDF tiene ${pdfPages} páginas. Usamos la primera.`,
+              })}
+            </p>
+          )}
           <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img

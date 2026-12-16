@@ -1,6 +1,7 @@
 'use client';
 
 import Script from 'next/script';
+import { reportStep } from '@/lib/clientEvents';
 
 // Gate the entire GA4 pipeline behind these two checks:
 //   1. An ID is configured (so forks/local clones stay silent by default).
@@ -32,13 +33,15 @@ gtag('config', '${GA_ID}');`}
 
 /**
  * Fire a GA4 custom event. Safe no-op when gtag isn't loaded (dev, missing ID,
- * or during SSR) so call sites don't need to guard themselves.
+ * or during SSR) so call sites don't need to guard themselves. The steps of the
+ * main flow also go to our own log (lib/activity.ts), which /admin reads.
  */
 export function trackEvent(
   name: string,
   params?: Record<string, unknown>,
 ): void {
   if (typeof window === 'undefined') return;
+  reportStep(name, params);
   const gtag = (window as unknown as { gtag?: (...args: unknown[]) => void }).gtag;
   if (typeof gtag !== 'function') return;
   gtag('event', name, params);

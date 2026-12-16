@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import HeaderActions from '@/components/HeaderActions';
 import Hero from '@/components/Hero';
 import HowItWorks from '@/components/HowItWorks';
 import CTA from '@/components/CTA';
@@ -68,7 +69,7 @@ export default function LandingPage({ locale }: { locale: Locale }) {
               </span>
               SendCert
             </Link>
-            <nav className="flex items-center gap-5 text-sm">
+            <nav className="flex items-center gap-4 text-sm sm:gap-5">
               <Link
                 href={href('/for-organizations')}
                 className={`hidden text-gray-600 hover:text-gray-900 ${orgsHeaderClass}`}
@@ -85,15 +86,7 @@ export default function LandingPage({ locale }: { locale: Locale }) {
                 {tx(locale, { en: 'FAQ', es: 'Preguntas frecuentes' })}
               </Link>
               <LanguageSwitcher locale={locale} enPath="/" className="hidden sm:inline" />
-              <Link href={href('/login')} className="text-gray-600 hover:text-gray-900">
-                {tx(locale, { en: 'Sign in', es: 'Iniciar sesión' })}
-              </Link>
-              <Link
-                href={href('/app')}
-                className="rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-700"
-              >
-                {tx(locale, { en: 'Open app', es: 'Abrir app' })}
-              </Link>
+              <HeaderActions locale={locale} signInOnMobile />
             </nav>
           </div>
         </header>

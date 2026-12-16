@@ -3,9 +3,12 @@ import {
   createMiddlewareSupabaseClient,
   isSupabaseConfigured,
 } from '@/lib/supabase';
+import { safeNextPath } from '@/lib/nextPath';
 
 // Routes that require an authenticated user. Anything else falls through.
-const PROTECTED_PREFIXES = ['/dashboard', '/es/panel', '/events', '/es/eventos', '/admin'];
+const PROTECTED_PREFIXES = ['/dashboard', '/es/panel', '/admin'];
+// Pointless once signed in: go straight to where signing in would have led.
+const LOGIN_PATHS = ['/login', '/es/login'];
 
 function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PREFIXES.some(
@@ -14,15 +17,17 @@ function isProtectedPath(pathname: string): boolean {
 }
 
 /**
- * Single-purpose middleware: gate /dashboard behind a Supabase session.
- * Everything else (landing, /app, /blog, /verify, /login, /faq) is public.
+ * Gates the dashboard and /admin behind a Supabase session, and skips the
+ * sign-in page for people who already have one. Everything else (landing, /app,
+ * /blog, /verify, /faq) is public.
  *
  * If Supabase isn't configured we let every request through — the dashboard
  * page itself will render an empty state explaining setup.
  */
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  if (!isProtectedPath(pathname)) return NextResponse.next();
+  const isLogin = LOGIN_PATHS.includes(pathname);
+  if (!isLogin && !isProtectedPath(pathname)) return NextResponse.next();
   if (!isSupabaseConfigured()) return NextResponse.next();
 
   const res = NextResponse.next();
@@ -30,6 +35,15 @@ export async function middleware(req: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
+
+  if (isLogin) {
+    if (!user) return res;
+    const home = pathname.startsWith('/es/') ? '/es/panel' : '/dashboard';
+    const target = NextResponse.redirect(new URL(safeNextPath(req.nextUrl.searchParams.get('next')) ?? home, req.url));
+    // Keep the session cookies if they were just renewed.
+    for (const cookie of res.cookies.getAll()) target.cookies.set(cookie);
+    return target;
+  }
 
   if (!user) {
     const loginUrl = new URL(pathname.startsWith('/es/') ? '/es/login' : '/login', req.url);
@@ -44,5 +58,5 @@ export async function middleware(req: NextRequest) {
 // middleware on every request that matches, so excluding static assets and
 // public pages keeps things snappy.
 export const config = {
-  matcher: ['/dashboard/:path*', '/es/panel/:path*', '/events/:path*', '/es/eventos/:path*', '/admin/:path*'],
+  matcher: ['/dashboard/:path*', '/es/panel/:path*', '/admin/:path*', '/login', '/es/login'],
 };
