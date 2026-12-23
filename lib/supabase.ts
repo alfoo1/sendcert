@@ -78,8 +78,16 @@ export function createServiceSupabaseClient(): SupabaseClient {
       autoRefreshToken: false,
       persistSession: false,
     },
+    global: { fetch: uncachedFetch },
   });
 }
+
+// Next.js keeps the answer of every GET it makes on the server unless told
+// otherwise, even on pages marked force-dynamic. For database reads that
+// means stale data with no expiry: on 2026-12-23 a deleted certificate kept
+// showing as "Verified" on /verify/[id] because the page had been opened
+// before the deletion. Nothing read with the service role should be reused.
+const uncachedFetch: typeof fetch = (input, init) => fetch(input, { ...init, cache: 'no-store' });
 
 /**
  * Helper for middleware / route handlers that need to read the current
