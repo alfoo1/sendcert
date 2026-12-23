@@ -12,6 +12,15 @@
 //   - everyone: no link shorteners, no links to bare IPs, no links whose
 //     host pretends to be a known brand, and no classic phishing wording.
 //
+// 2026-12-23: a throwaway account got 207 emails out ("Your item #045394
+// sold. Confirm here: posh@lyzo.io/GPEwp"). The link was written like an
+// email address, which the link checks skipped. Now anything shaped like
+// name@host/path is a link, brand names used as the mailbox of someone
+// else's domain are lookalikes, and spelled-out links ("lyzo [.] io/x") are
+// read as links too. The attacker was blocked seven times before finding
+// that wording, so lib/abuseGuard.ts also locks out senders who keep
+// getting blocked.
+//
 // The text is normalized before scanning (NFKC folds "𝗣𝗼𝘀𝗵𝗺𝗮𝗿𝗸" into
 // "Poshmark", invisible characters are dropped, and keyword checks also
 // read common digit swaps like "P0sh").
@@ -53,6 +62,7 @@ const SHORTENERS = [
   'rebrand.ly', 'cutt.ly', 'shorturl.at', 'rb.gy', 'tiny.cc', 'bl.ink', 'short.io', 'shorte.st', 'adf.ly',
   'v.gd', 'x.gd', 'qrco.de', 'lnkd.in', 's.id', 'u.to', 'clck.ru', 'surl.li', 'urlz.fr', 't.ly', 'shorturl.com',
   'tiny.one', 'snip.ly', 'gg.gg', 'han.gl', 'beacons.ai', 'linkin.bio', 'lnk.bio', 'taplink.cc', 'msha.ke',
+  'lyzo.io',
 ];
 
 // Brands phishers like to impersonate. Only used against link hosts
@@ -110,6 +120,14 @@ const PHISHING_PATTERNS: RegExp[] = [
   /\bdear\s+(valued\s+)?(customer|user|seller|buyer|account\s+holder)\b/,
   /\b(support|security|billing|verification|trust\s+and\s+safety)\s+team\s+20\d\d\b/,
   /\b(you\s+have\s+won|lottery|inheritance|gift\s+card\s+code|wire\s+transfer)\b/,
+  // Marketplace scams ("Hello PM User! Your item #045394 sold. Confirm here:").
+  /\byour\s+(item|listing|product|parcel|package)\b[^.\n]{0,40}\b(sold|has\s+an\s+update|on\s+hold|ready\s+to\s+ship)\b/,
+  /\bitem\s*#\s*\d{3,}/,
+  /\b(confirm|claim|proceed)\s+(now\s+)?here\b/,
+  /\b(pm|posh|poshmark)\s+(user|seller|member|buyer|team|support|info)\b/,
+  /\b(hello|hi|hey|dear)\s+(\w+\s+)?(seller|buyer|user)\b/,
+  /\b(follow|click|tap|open|use)\s+(on\s+)?the\s+link\s+below\s+to\s+(verify|confirm|finish|complete|continue|unlock|claim)\b/,
+  /\bverify\s+(your\s+)?(details|information|info|profile)\b/,
 ];
 
 // Things that look like domains but are names of technologies people put in
@@ -129,6 +147,26 @@ const LABEL = '(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+';
 const BARE_DOMAIN_RE = new RegExp(`(?<![@\\w.-])(${LABEL}(?:${COMMON_TLDS}))(?![a-z0-9-])`, 'gi');
 const BARE_WORDLIKE_RE = new RegExp(`(?<![@\\w.-])(${LABEL}(?:${WORDLIKE_TLDS}))\\/`, 'gi');
 
+// "posh@lyzo.io/GPEwp": shaped like an email address, read (and opened) as
+// lyzo.io/GPEwp. A real email address never continues with a path.
+const USERINFO_LINK_RE = new RegExp(`(?<![\\w.+-])[a-z0-9._%+-]+@(${LABEL}[a-z]{2,24})(?=[/?#][^\\s])`, 'gi');
+const EMAIL_RE = new RegExp(`(?<![\\w.+-])([a-z0-9._%+-]+)@(${LABEL}[a-z]{2,24})(?![a-z0-9-])`, 'gi');
+
+/**
+ * Undoes the usual ways of spelling a link so filters miss it:
+ * "lyzo[.]io/x", "lyzo dot io/x", "lyzo . io / x". Only used to look for
+ * links, and spaces are only closed up when a path follows, so
+ * "Thank you. Top marks" stays two sentences.
+ */
+export function unspellLinks(normalized: string): string {
+  const tld = `(?:${COMMON_TLDS}|${WORDLIKE_TLDS})`;
+  return normalized
+    .replace(/\s*[\[({]\s*(?:\.|dot|punto)\s*[\])}]\s*/g, '.')
+    .replace(new RegExp(`([a-z0-9])\\s+(?:dot|punto)\\s+(?=${tld}\\b)`, 'g'), '$1.')
+    .replace(new RegExp(`([a-z0-9-]{2,})\\s*\\.\\s*(${tld})\\s*\\/\\s*(?=[\\w?#])`, 'g'), '$1.$2/')
+    .replace(/\s*[\[(]\s*(?:at|arroba)\s*[\])]\s*/g, '@');
+}
+
 /** Hosts of every link-ish thing in the (normalized) text. */
 export function findLinkHosts(normalized: string): string[] {
   const hosts: string[] = [];
@@ -141,6 +179,7 @@ export function findLinkHosts(normalized: string): string[] {
       hosts.push(raw);
     }
   }
+  for (const m of normalized.matchAll(USERINFO_LINK_RE)) hosts.push(m[1].replace(/^www\./, ''));
   // Drop email addresses first so "info@school.edu" isn't a link.
   const rest = normalized.replace(/[^\s@]+@[^\s@]+/g, ' ').replace(URL_RE, ' ');
   for (const re of [BARE_DOMAIN_RE, BARE_WORDLIKE_RE]) {
@@ -168,23 +207,60 @@ const EMBEDDED_BRANDS = new Set(['paypal', 'poshmark', 'coinbase', 'binance', 'm
 // "example.com.ar", "example.co.uk": the site's own name is one label further left.
 const SECOND_LEVEL = new Set(['com', 'co', 'org', 'net', 'gov', 'edu', 'ac', 'gob', 'mil']);
 
+/** Index of the label that is the site's own name ("keningjiaju" in poshmark.keningjiaju.com). */
+function siteIndex(labels: string[]): number {
+  let siteIdx = labels.length - 2;
+  if (labels.length >= 3 && SECOND_LEVEL.has(labels[siteIdx]) && labels[labels.length - 1].length === 2) siteIdx -= 1;
+  return siteIdx;
+}
+
+/** Their own site (paypal.com, mail.google.com, poshmark.ca, googleapis.com). */
+function ownsSite(brand: string, site: string): boolean {
+  if (site === brand || (site.startsWith(brand) && !site.includes('-'))) return true;
+  return Boolean(BRAND_OWNERS[brand]?.includes(site));
+}
+
 /** "poshmark.keningjiaju.com" or "paypal-secure.top": a brand in a host it doesn't own. */
 export function lookalikeBrand(host: string): string | null {
   const labels = host.toLowerCase().split('.').filter(Boolean);
   if (labels.length < 2) return null;
-  let siteIdx = labels.length - 2;
-  if (labels.length >= 3 && SECOND_LEVEL.has(labels[siteIdx]) && labels[labels.length - 1].length === 2) siteIdx -= 1;
+  const siteIdx = siteIndex(labels);
   const site = labels[siteIdx];
   const tokens = labels.slice(0, siteIdx + 1).flatMap((l) => l.split('-'));
   for (const brand of BRANDS) {
     const inSite = EMBEDDED_BRANDS.has(brand) && site.includes(brand) && site.includes('-');
     if (!tokens.includes(brand) && !inSite) continue;
-    // Their own site (paypal.com, mail.google.com, poshmark.ca, googleapis.com).
-    if (site === brand || (site.startsWith(brand) && !site.includes('-'))) continue;
-    if (BRAND_OWNERS[brand]?.includes(site)) continue;
+    if (ownsSite(brand, site)) continue;
     return `${brand} @ ${labels.slice(siteIdx).join('.')}`;
   }
   return null;
+}
+
+// Words that go with a brand in a mailbox name: "paypal.support@", "posh-team@".
+const MAILBOX_WORDS = new Set([
+  'support', 'team', 'help', 'helpdesk', 'service', 'services', 'security', 'secure', 'info', 'billing', 'verify',
+  'verification', 'account', 'accounts', 'payments', 'payment', 'pay', 'care', 'customer', 'customers', 'seller',
+  'sellers', 'buyer', 'shipping', 'delivery', 'orders', 'order', 'alert', 'alerts', 'notice', 'noreply', 'no', 'reply',
+  'official', 'app', 'mail', 'admin', 'center', 'us', 'usa',
+]);
+// "posh" is how Poshmark users call it; too short and common to use against hosts.
+const MAILBOX_BRANDS = new Map<string, string>([...BRANDS.map((b) => [b, b] as const), ['posh', 'poshmark']]);
+
+/**
+ * "poshmark@lyzo.io", "paypal.support@gmail.com": an address that names a
+ * brand on a domain the brand doesn't own. "apple.smith@gmail.com" is a
+ * person and passes.
+ */
+export function lookalikeMailbox(local: string, host: string): string | null {
+  const tokens = local.toLowerCase().split(/[._+-]+/).filter(Boolean);
+  const named = tokens.find((t) => MAILBOX_BRANDS.has(t));
+  if (!named || !tokens.every((t) => MAILBOX_BRANDS.has(t) || MAILBOX_WORDS.has(t) || /^\d+$/.test(t))) return null;
+  const brand = MAILBOX_BRANDS.get(named)!;
+  const labels = host.toLowerCase().split('.').filter(Boolean);
+  if (labels.length < 2) return null;
+  const siteIdx = siteIndex(labels);
+  if (ownsSite(brand, labels[siteIdx])) return null;
+  return `${named}@ on ${labels.slice(siteIdx).join('.')}`;
 }
 
 // Sites a new account may link to: what teachers and event organizers
@@ -226,7 +302,12 @@ export function checkMessageContent(parts: (string | null | undefined)[], opts: 
   const text = normalizeText(parts.filter(Boolean).join('\n'));
   if (!text.trim()) return { ok: true };
 
-  const hosts = findLinkHosts(text);
+  const unspelled = unspellLinks(text);
+  const hosts = [...new Set([...findLinkHosts(text), ...findLinkHosts(unspelled)])];
+  for (const m of unspelled.matchAll(EMAIL_RE)) {
+    const mailbox = lookalikeMailbox(m[1], m[2]);
+    if (mailbox) return { ok: false, code: 'lookalike', match: mailbox };
+  }
   for (const host of hosts) {
     if (isShortener(host)) return { ok: false, code: 'shortener', match: host };
     if (isIpHost(host)) return { ok: false, code: 'ip_link', match: host };

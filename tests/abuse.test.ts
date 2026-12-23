@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checkMessageContent, findLinkHosts, isTrustedLinkHost, lookalikeBrand, normalizeText } from '@/lib/abuse';
+import { checkMessageContent, findLinkHosts, isTrustedLinkHost, lookalikeBrand, lookalikeMailbox, normalizeText, unspellLinks } from '@/lib/abuse';
+import { emailDomainBlocked, ipBlocked, strikesReached } from '@/lib/abuseGuard';
 
 // The phishing sent through SendCert on 2026-11-27, as it arrived (Unicode
 // "bold" letters to dodge keyword filters).
@@ -150,5 +151,81 @@ describe('lookalikeBrand', () => {
 describe('findLinkHosts', () => {
   it('ignores email addresses and tech names', () => {
     expect(findLinkHosts(normalizeText('Contact info@school.org about ASP.NET'))).toEqual([]);
+  });
+});
+
+// The phishing sent through SendCert on 2026-12-23 from a throwaway account.
+// The link was written like an email address ("posh@host/path").
+const ITEM_SOLD = `Hello PM User!
+Your item #045394 sold
+Confirm here:
+posh@lyzo.io/GPEwp`;
+
+describe('checkMessageContent: the 2026-12-23 attack', () => {
+  it('blocks both versions that got through, for every kind of sender', () => {
+    const second = 'Hello PM Seller!\nYour item #045394 sold\nConfirm here:\nposhmark@lyzo.io';
+    for (const policy of [account, newAccount, guest]) {
+      expect(checkMessageContent(['Your certificate', ITEM_SOLD], policy).ok).toBe(false);
+      expect(checkMessageContent(['Your certificate', second], policy).ok).toBe(false);
+    }
+  });
+
+  it('reads name@host/path as a link to that host', () => {
+    expect(findLinkHosts('confirm at posh@lyzo.io/gpewp')).toEqual(['lyzo.io']);
+    expect(findLinkHosts('write to info@school.edu.')).toEqual([]);
+    expect(findLinkHosts('write to info@school.edu, or call')).toEqual([]);
+    const r = checkMessageContent(['Details: team@example-site.top/abc'], newAccount);
+    expect(r).toMatchObject({ ok: false, code: 'untrusted_link', match: 'example-site.top' });
+    expect(checkMessageContent(['Details: team@example-site.top/abc'], guest)).toMatchObject({ ok: false, code: 'link' });
+  });
+
+  it('reads spelled-out links as links', () => {
+    for (const text of ['see example-site[.]top/abc', 'see example-site dot top/abc', 'see example-site . top / abc', 'see example-site (dot) top']) {
+      expect(unspellLinks(text)).toContain('example-site.top');
+      expect(checkMessageContent([text], guest)).toMatchObject({ ok: false, code: 'link' });
+    }
+  });
+
+  it('does not turn ordinary sentences into links', () => {
+    const text = 'Thank you. Top marks to everyone. Info about the next course soon. Questions? Write to info@example-academy.org';
+    expect(checkMessageContent([text], guest)).toEqual({ ok: true });
+    expect(checkMessageContent(['Hi {{name}},\n\nCongratulations on completing the mentorship program. Your certificate is attached to this email. You can verify it here any time.\n\nBest regards!'], guest)).toEqual({ ok: true });
+  });
+
+  it('flags a brand used as the mailbox of someone else\'s domain', () => {
+    expect(lookalikeMailbox('poshmark', 'lyzo.io')).toBeTruthy();
+    expect(lookalikeMailbox('posh', 'lyzo.io')).toBeTruthy();
+    expect(lookalikeMailbox('paypal.support', 'gmail.com')).toBeTruthy();
+    expect(lookalikeMailbox('apple.smith', 'gmail.com')).toBeNull();
+    expect(lookalikeMailbox('support', 'paypal.com')).toBeNull();
+    expect(lookalikeMailbox('paypal', 'paypal.com')).toBeNull();
+    expect(lookalikeMailbox('info', 'school.edu')).toBeNull();
+    expect(checkMessageContent(['Reply to paypal-billing@outlook.com'], account)).toMatchObject({ ok: false, code: 'lookalike' });
+  });
+
+  it('blocks the earlier wordings of the same attempt', () => {
+    const first = "We're pretty much set to kick off the handover. Click the link below to finish: [ google.com ]";
+    expect(checkMessageContent([first], newAccount)).toMatchObject({ ok: false, code: 'phishing' });
+    expect(checkMessageContent(['Please follow the link below to verify your details and help us keep the platform safe.'], account).ok).toBe(false);
+  });
+});
+
+describe('lockout after repeated blocks', () => {
+  it('locks after three scam-like attempts, or six of any kind', () => {
+    expect(strikesReached(['phishing', 'phishing'])).toBe(false);
+    expect(strikesReached(['phishing', 'lookalike', 'shortener'])).toBe(true);
+    expect(strikesReached(['link', 'untrusted_link', 'link', 'link', 'phishing'])).toBe(false);
+    expect(strikesReached(['link', 'untrusted_link', 'link', 'link', 'link', 'link'])).toBe(true);
+    // Lockouts and bans themselves don't extend the lock.
+    expect(strikesReached(['strikes', 'banned', 'strikes', 'rate_limit'])).toBe(false);
+  });
+
+  it('matches hashed IPs by prefix and email domains exactly', () => {
+    expect(ipBlocked('0123456789abcdef0123', ['0123456789ab'])).toBe(true);
+    expect(ipBlocked('0123456789abcdef0123', ['fedcba987654'])).toBe(false);
+    expect(ipBlocked('0123456789abcdef0123', ['0123'])).toBe(false);
+    expect(emailDomainBlocked('someone@konceptuel.com', [])).toBe(true);
+    expect(emailDomainBlocked('someone@gmail.com', [])).toBe(false);
+    expect(emailDomainBlocked('someone@mail.example.net', ['example.net'])).toBe(true);
   });
 });
