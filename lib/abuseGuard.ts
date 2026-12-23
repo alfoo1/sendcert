@@ -52,6 +52,78 @@ export function guestCapMessage(locale: Locale): string {
 // attacker tried once guests couldn't send links.
 export const NEW_ACCOUNT_DAYS = Number(process.env.NEW_ACCOUNT_DAYS ?? 7);
 
+// Senders stopped by hand. Hashed IPs (the first 12 characters, as shown in
+// /admin) go in BLOCKED_IP_HASHES, comma separated; they are not kept in
+// the code because this repository is public. Email domains can be added
+// with BLOCKED_EMAIL_DOMAINS.
+function envList(name: string): string[] {
+  return (process.env[name] ?? '')
+    .split(/[\s,]+/)
+    .map((v) => v.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** True when the hashed IP starts with one of the blocked prefixes (8+ characters). */
+export function ipBlocked(ipHash: string, blocked: string[] = envList('BLOCKED_IP_HASHES')): boolean {
+  return blocked.some((prefix) => prefix.length >= 8 && ipHash.toLowerCase().startsWith(prefix));
+}
+
+// Domain of the throwaway account behind the 2026-12-23 phishing.
+const BLOCKED_EMAIL_DOMAINS = ['konceptuel.com'];
+
+export function emailDomainBlocked(email: string | null | undefined, extra: string[] = envList('BLOCKED_EMAIL_DOMAINS')): boolean {
+  const domain = (email ?? '').split('@').pop()?.trim().toLowerCase();
+  if (!domain) return false;
+  return [...BLOCKED_EMAIL_DOMAINS, ...extra].some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+
+// Someone probing the filter: on 2026-12-23 the attacker was blocked seven
+// times in seven minutes, rewording until one version got through. After
+// this many blocked attempts in 24 hours, that account and that IP can't
+// send anything until a day has passed, whatever the text says.
+export const STRIKE_LIMIT = Number(process.env.ABUSE_STRIKE_LIMIT ?? 3);
+// Plain links ("you can't link to your site yet") are honest mistakes far
+// more often, so they only count towards a higher limit.
+export const STRIKE_LIMIT_ANY = Number(process.env.ABUSE_STRIKE_LIMIT_ANY ?? 6);
+const HARD_CODES = new Set(['phishing', 'lookalike', 'shortener', 'ip_link']);
+const SOFT_CODES = new Set(['link', 'untrusted_link']);
+
+/** Whether the blocked attempts of the last 24 hours add up to a lockout. */
+export function strikesReached(codes: string[]): boolean {
+  const hard = codes.filter((c) => HARD_CODES.has(c)).length;
+  const soft = codes.filter((c) => SOFT_CODES.has(c)).length;
+  return hard >= STRIKE_LIMIT || hard + soft >= STRIKE_LIMIT_ANY;
+}
+
+/** Rule codes of this sender's blocked attempts in the last 24 hours (by account or by IP). */
+async function recentBlockCodes(userId: string | null, ipHash: string): Promise<string[]> {
+  if (!isSupabaseServiceConfigured()) return [];
+  const since = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+  const ip = ipHash.slice(0, 12);
+  try {
+    let query = createServiceSupabaseClient()
+      .from('blocked_sends')
+      .select('code')
+      .in('code', [...HARD_CODES, ...SOFT_CODES])
+      .gte('created_at', since)
+      .limit(50);
+    query = userId ? query.or(`user_id.eq.${userId},ip_hash.eq.${ip}`) : query.eq('ip_hash', ip);
+    const { data, error } = await query;
+    if (error) throw error;
+    return (data ?? []).map((row) => String(row.code));
+  } catch (err) {
+    // Fail open: a missing table or a database hiccup shouldn't stop normal senders.
+    console.error('recentBlockCodes failed:', err);
+    return [];
+  }
+}
+
+function lockedMessage(locale: Locale): string {
+  return locale === 'es'
+    ? 'Pausamos los envíos desde esta cuenta y esta conexión por 24 horas: varios mensajes seguidos fueron frenados por nuestro filtro contra estafas. Si es un error, escríbenos desde la página de contacto.'
+    : 'Sending from this account and this connection is paused for 24 hours: several messages in a row were stopped by our scam filter. If this is a mistake, contact us.';
+}
+
 type AccountStatus = { links: LinkPolicy; banned: boolean };
 const ACCOUNT_CACHE_MS = 5 * 60_000;
 const accountCache: Map<string, { at: number; status: AccountStatus }> = ((
@@ -69,11 +141,12 @@ export async function accountStatus(userId: string | null): Promise<AccountStatu
     try {
       const { data, error } = await createServiceSupabaseClient().auth.admin.getUserById(userId);
       if (error) throw error;
-      const user = data.user as { created_at?: string; banned_until?: string | null } | null;
+      const user = data.user as { created_at?: string; banned_until?: string | null; email?: string | null } | null;
       const age = user?.created_at ? Date.now() - Date.parse(user.created_at) : 0;
       status = {
         links: age >= NEW_ACCOUNT_DAYS * 86_400_000 ? 'any' : 'trusted',
-        banned: Boolean(user?.banned_until && Date.parse(user.banned_until) > Date.now()),
+        banned:
+          Boolean(user?.banned_until && Date.parse(user.banned_until) > Date.now()) || emailDomainBlocked(user?.email),
       };
     } catch (err) {
       console.error('accountStatus lookup failed:', err);
@@ -163,7 +236,7 @@ const alertState: { last: number; suppressed: number } = ((globalThis as { __sen
 
 type BlockInfo = {
   route: string;
-  code: AbuseCode | 'guest_cap' | 'rate_limit' | 'banned';
+  code: AbuseCode | 'guest_cap' | 'rate_limit' | 'banned' | 'strikes';
   match: string;
   userId: string | null;
   ipHash: string;
@@ -250,6 +323,15 @@ export async function screenSend(input: {
   if (account.banned) {
     await report('banned', 'account banned');
     return bannedMessage(input.locale);
+  }
+  if (ipBlocked(input.ipHash)) {
+    await report('banned', 'ip blocked');
+    return bannedMessage(input.locale);
+  }
+  const strikes = await recentBlockCodes(input.userId, input.ipHash);
+  if (strikesReached(strikes)) {
+    await report('strikes', `${strikes.length} blocked attempts in 24h`);
+    return lockedMessage(input.locale);
   }
   const checks = [
     checkMessageContent(input.texts, { links: account.links }),
