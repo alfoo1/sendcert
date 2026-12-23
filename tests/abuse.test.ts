@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkMessageContent, findLinkHosts, isTrustedLinkHost, lookalikeBrand, lookalikeMailbox, normalizeText, unspellLinks } from '@/lib/abuse';
+import { checkMessageContent, findLinkHosts, findRedirector, isTrustedLinkHost, lookalikeBrand, lookalikeMailbox, normalizeText, unspellLinks } from '@/lib/abuse';
 import { emailDomainBlocked, ipBlocked, strikesReached } from '@/lib/abuseGuard';
 
 // The phishing sent through SendCert on 2026-11-27, as it arrived (Unicode
@@ -227,5 +227,49 @@ describe('lockout after repeated blocks', () => {
     expect(emailDomainBlocked('someone@konceptuel.com', [])).toBe(true);
     expect(emailDomainBlocked('someone@gmail.com', [])).toBe(false);
     expect(emailDomainBlocked('someone@mail.example.net', ['example.net'])).toBe(true);
+  });
+});
+
+describe('checkMessageContent: the second 2026-12-23 account', () => {
+  const SHARE = `Your item has been sold!
+Please visit your account to review the order details and confirm the sale.
+Check the latest order information and follow the instructions to proceed with the transaction.
+Confirm: share.google/Upoq0M1BuQjKBKEak`;
+
+  it('blocks the share.google version, with or without the scam wording', () => {
+    for (const policy of [account, newAccount, guest]) {
+      expect(checkMessageContent(['Your certificate', SHARE], policy).ok).toBe(false);
+      expect(checkMessageContent(['More details: share.google/Upoq0M1BuQjKBKEak'], policy)).toMatchObject({ ok: false, code: 'shortener' });
+    }
+  });
+
+  it('reads host/path as a link whatever the ending', () => {
+    expect(findLinkHosts('see files.example.museum/abc and notes.zzzunknown/x')).toEqual(['files.example.museum', 'notes.zzzunknown']);
+    expect(checkMessageContent(['Slides: talks.example.museum/2026'], guest)).toMatchObject({ ok: false, code: 'link' });
+    expect(checkMessageContent(['Slides: talks.example.museum/2026'], newAccount)).toMatchObject({ ok: false, code: 'untrusted_link' });
+    expect(checkMessageContent(['Slides: talks.example.museum/2026'], account)).toEqual({ ok: true });
+  });
+
+  it('leaves ordinary slashes and tech names alone', () => {
+    for (const text of [
+      'Topics: HTML/CSS, Node.js/React and ASP.NET/C#. Classes 9 a.m./5 p.m. Pass/fail: pass.',
+      'Módulo 1.2/3: introducción. Nota: 9.5/10. Fecha: 23.12.2026/24.12.2026',
+      'Grade: A/B. Ratio 3.5/5. v2.1/stable',
+    ]) {
+      expect(checkMessageContent([text], guest)).toEqual({ ok: true });
+    }
+  });
+
+  it('blocks links that only bounce through a trusted site', () => {
+    const goto = 'Click the link below: [ google.com/goto?url=CAESYAHEIkXX-eaGB&gsessionid=ZEVdaUg ]';
+    expect(checkMessageContent([goto], newAccount)).toMatchObject({ ok: false, code: 'shortener' });
+    expect(findRedirector('https://www.google.com/url?q=https://example.top/x')).toBeTruthy();
+    expect(findRedirector('https://l.facebook.com/l.php?u=https%3a%2f%2fexample.top')).toBeTruthy();
+    expect(findRedirector('https://example.org/out?redirect=https://example.top')).toBeTruthy();
+    expect(findRedirector('https://us02web.zoom.us/j/8123456789?pwd=abc123')).toBeNull();
+    expect(findRedirector('https://docs.google.com/forms/d/e/1FAIpQL/viewform?usp=sf_link')).toBeNull();
+    expect(findRedirector('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123')).toBeNull();
+    expect(findRedirector('https://www.google.com/search?q=certificate+design')).toBeNull();
+    expect(findRedirector('https://www.linkedin.com/in/someone?utm_source=share')).toBeNull();
   });
 });

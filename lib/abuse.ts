@@ -62,7 +62,7 @@ const SHORTENERS = [
   'rebrand.ly', 'cutt.ly', 'shorturl.at', 'rb.gy', 'tiny.cc', 'bl.ink', 'short.io', 'shorte.st', 'adf.ly',
   'v.gd', 'x.gd', 'qrco.de', 'lnkd.in', 's.id', 'u.to', 'clck.ru', 'surl.li', 'urlz.fr', 't.ly', 'shorturl.com',
   'tiny.one', 'snip.ly', 'gg.gg', 'han.gl', 'beacons.ai', 'linkin.bio', 'lnk.bio', 'taplink.cc', 'msha.ke',
-  'lyzo.io',
+  'lyzo.io', 'share.google', 'search.app', 'goo.su', 'page.link', 'app.link',
 ];
 
 // Brands phishers like to impersonate. Only used against link hosts
@@ -146,6 +146,10 @@ const LABEL = '(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+';
 // Bare domains: "keningjiaju.com/123", "example.top".
 const BARE_DOMAIN_RE = new RegExp(`(?<![@\\w.-])(${LABEL}(?:${COMMON_TLDS}))(?![a-z0-9-])`, 'gi');
 const BARE_WORDLIKE_RE = new RegExp(`(?<![@\\w.-])(${LABEL}(?:${WORDLIKE_TLDS}))\\/`, 'gi');
+// Anything shaped like host/path is a link, whatever it ends in: the
+// 2026-12-23 attacker's next try was "share.google/Upoq0M1…", and ".google"
+// is one of hundreds of endings no list will keep up with.
+const BARE_ANY_TLD_PATH_RE = new RegExp(`(?<![@\\w.-])(${LABEL}[a-z]{2,24})\\/(?=[\\w?#-])`, 'gi');
 
 // "posh@lyzo.io/GPEwp": shaped like an email address, read (and opened) as
 // lyzo.io/GPEwp. A real email address never continues with a path.
@@ -182,7 +186,7 @@ export function findLinkHosts(normalized: string): string[] {
   for (const m of normalized.matchAll(USERINFO_LINK_RE)) hosts.push(m[1].replace(/^www\./, ''));
   // Drop email addresses first so "info@school.edu" isn't a link.
   const rest = normalized.replace(/[^\s@]+@[^\s@]+/g, ' ').replace(URL_RE, ' ');
-  for (const re of [BARE_DOMAIN_RE, BARE_WORDLIKE_RE]) {
+  for (const re of [BARE_DOMAIN_RE, BARE_WORDLIKE_RE, BARE_ANY_TLD_PATH_RE]) {
     for (const m of rest.matchAll(re)) {
       const host = m[1].replace(/^www\./, '');
       if (NOT_DOMAINS.has(host)) continue;
@@ -190,6 +194,27 @@ export function findLinkHosts(normalized: string): string[] {
     }
   }
   return hosts;
+}
+
+// Links on a well-known site that only bounce to another one: the first
+// 2026-12-23 attempt was "google.com/goto?url=…", which passes any list of
+// trusted sites. Checked on the text itself because the host looks fine.
+const REDIRECTOR_RE = new RegExp(
+  [
+    '\\bgoogle\\.[a-z.]{2,8}\\/(?:url|goto|amp\\/s)\\b',
+    '\\b(?:l|lm)\\.(?:facebook|instagram|messenger)\\.com\\/',
+    '\\byoutube\\.com\\/redirect\\b',
+    '\\blinkedin\\.com\\/(?:redir|safety\\/go)\\b',
+    '\\b(?:slack-redir\\.net|href\\.li|away\\.vk\\.com|deref-[a-z]+\\.[a-z]+)\\b',
+    '[?&](?:url|u|q|to|redirect|redirect_uri|redirect_url|redir|rurl|target|dest|destination|goto|link|out|next|continue|return|returnurl)=(?:https?(?:%3a|:)|www\\.|[a-z0-9-]+(?:\\.|%2e)[a-z])',
+  ].join('|'),
+  'i',
+);
+
+/** A link that only forwards to another address ("google.com/url?q=…", "…?redirect=https://…"). */
+export function findRedirector(normalized: string): string | null {
+  const m = normalized.match(REDIRECTOR_RE);
+  return m ? m[0].slice(0, 60) : null;
 }
 
 function isShortener(host: string): boolean {
@@ -308,6 +333,8 @@ export function checkMessageContent(parts: (string | null | undefined)[], opts: 
     const mailbox = lookalikeMailbox(m[1], m[2]);
     if (mailbox) return { ok: false, code: 'lookalike', match: mailbox };
   }
+  const redirector = findRedirector(unspelled);
+  if (redirector) return { ok: false, code: 'shortener', match: redirector };
   for (const host of hosts) {
     if (isShortener(host)) return { ok: false, code: 'shortener', match: host };
     if (isIpHost(host)) return { ok: false, code: 'ip_link', match: host };
